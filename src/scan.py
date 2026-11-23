@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from skimage.filters import threshold_sauvola
 
-from src.pipeline import scale_odd_parameter
+from src.pipeline import PipelineConfig, scale_odd_parameter
 from src.preprocessing.enhancement import document_stretch
 from src.preprocessing.illumination import flatten_background
 from src.preprocessing.grayscale import to_grayscale
@@ -16,6 +16,10 @@ from src.preprocessing.grayscale import to_grayscale
 
 ScanMode = Literal["color", "gray", "bw", "original"]
 SCAN_MODES: tuple[ScanMode, ...] = ("color", "gray", "bw", "original")
+SCAN_PIPELINE_CONFIG = PipelineConfig(
+    detection_fallback=True, enhance="none", denoise="none", sharpen="none",
+    binarize="none", morphology="none",
+)
 
 
 def make_scan(

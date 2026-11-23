@@ -5,13 +5,23 @@ Belge görüntülerini klasik OpenCV + NumPy yöntemleriyle analiz eden; sınır
 ## Kurulum ve çalıştırma
 
 ```powershell
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-pytest
-streamlit run app/main.py
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m streamlit run app/main.py
 ```
 
-Arayüz tek PNG/JPG/JPEG dosyası alır. Görsel önizleme ekranda ölçeklenebilir; analiz ve pipeline yüklenen tam çözünürlükte çalışır. Belge tespiti başarısızsa işlem durur; düzeltilmemiş tüm görüntüyü kullanmak için kullanıcı açık onay vermelidir. Sonuç PNG ve config/adım JSON'u indirilebilir.
+**Tara** ekranına bir arada PDF, PNG, JPG ve JPEG yükleyebilirsin. Çalışma listesi bir seferde en fazla **8 sayfa** gösterir. Fotoğraf bir sayfa yer tutar, PDF’in her sayfası ayrı yer tutar. Streamlit’in varsayılan dosya boyutu sınırı **dosya başına 200 MB**. Sayfa sınırında bekleyen dosya adları ve PDF sayfa aralıkları gösterilir. Parola korumalı veya okunamayan PDF’ler dosya adıyla bildirilir.
+
+Sayfaları birlikte önizleyebilir, sıralayabilir, çıkarabilir ve kapasite olduğunda geri ekleyebilirsin. **Gelişmiş analiz** ekranda seçili sayfayı açar. Bir fotoğrafta belge sınırı bulunamazsa tüm fotoğrafı kullanmayı onayla veya sayfayı çıkar. İndirme alanı çıktı biçimini, dahil olan sayfa sayısını ve sırasını gösterir.
+
+| Çıktı | Davranış |
+|---|---|
+| PDF | Fotoğraflar seçilen tarama moduyla A4 sayfalara yerleşir. Kaynak PDF sayfaları özgün boyutunu, yönünü ve mevcut seçilebilir metnini korur. A4 yönü fotoğraflara uygulanır. |
+| PNG veya JPG | **PNG veya JPG olarak dışa aktar** alanında biçimi seç. Sayfa alanını boş bırakırsan önizlenen sayfa iner. Listeden seçim yaptığında çıktı seçtiğin sayfaları içerir. Birden çok sayfa, çalışma listesindeki sırayı belirten dosya adlarıyla tek ZIP içinde iner. Fotoğraf dönüşümleri kaynak görüntüyü kullanır. |
+
+PDF sayfaları `pypdfium2` ile açılır ve birleştirilir. Önizleme yalnızca seçili PDF sayfasını görüntüye dönüştürür ve uzun kenarı 1200 pikselle sınırlar. PNG/JPG dışa aktarımı seçili PDF sayfalarını 144 DPI’a kadar işler ve uzun kenarı 3000 pikselle sınırlar.
+
+Web’deki fotoğraf taraması ve `python scripts/run_scan.py <dosya-veya-klasör> --pdf tarama.pdf` aynı görüntü okuyucusunu kullanır. CLI PNG, JPG ve JPEG girdileri alır. JPEG’in EXIF yönü bir kez uygulanır. Gri PNG’ler üç kanala çevrilir, 16 bit PNG değerleri 257’ye bölünüp en yakın 8 bit değerine yuvarlanır ve saydam PNG’ler beyaz zeminle birleştirilir. CLI, klasör taramasında PDF’e alınamayan dosyaları adlarıyla bildirir ve işlenebilen sayfaları kaydeder.
 
 OCR sekmesi Tesseract sistem uygulaması ve uygun dil verileri gerektirir. `tur`, `eng` ve `osd` dosyaları kurulu olmalıdır; OCR bağımlılığı eksikse sekme Türkçe bilgilendirme verir ve diğer sekmeler çalışmaya devam eder. Tesseract Python paketi `requirements.txt` içindedir, ancak Tesseract ikilisi ayrıca kurulmalıdır.
 

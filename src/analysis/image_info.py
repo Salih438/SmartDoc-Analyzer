@@ -10,13 +10,16 @@ kullanilir.
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
+from typing import Literal
 
 import cv2
 import numpy as np
+from PIL import Image
 
 
-_SUPPORTED_EXTENSIONS = {".png", ".jpg", ".jpeg"}
+SCAN_IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg")
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
@@ -24,46 +27,58 @@ _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # Yukleme
 # ---------------------------------------------------------------------------
 
-def load_image_from_bytes(data: bytes) -> np.ndarray:
-    """Decode PNG/JPG/JPEG bytes as a BGR uint8 image.
+class ImageDecodeError(ValueError):
+    """A scan input that can be reported with a specific recovery message."""
 
-    Problem
-    -------
-    Streamlit uploads are in-memory bytes; decoding them must not depend on a
-    temporary filename or a platform-specific path encoding.
+    def __init__(self, reason: Literal["empty", "unsupported", "corrupt"]) -> None:
+        self.reason = reason
+        super().__init__({
+            "empty": "Dosya boş. Fotoğrafı yeniden kaydedip tekrar deneyin.",
+            "unsupported": "Desteklenmeyen dosya biçimi. PNG, JPG veya JPEG olarak kaydedin.",
+            "corrupt": "Görüntü okunamadı. Dosyayı yeniden kaydedin veya başka bir fotoğraf seçin.",
+        }[reason])
 
-    Algorithm
-    ---------
-    Validate the PNG/JPEG signature, view the bytes as uint8 with
-    ``np.frombuffer``, then decode with OpenCV's ``imdecode``.
 
-    Parameters
-    ----------
-    data : bytes
-        Complete contents of a PNG, JPG, or JPEG image.
+def load_image_from_bytes(data: bytes, *, filename: str | None = None) -> np.ndarray:
+    """Normalize a scan input to BGR uint8. JPEG decoding applies EXIF orientation.
 
-    Returns
-    -------
-    np.ndarray
-        Decoded three-channel BGR image.
-
-    Raises
-    ------
-    ValueError
-        For empty data, unsupported formats, or corrupt/incomplete images.
+    A 16-bit PNG value is rounded to the nearest value after division by 257.
+    PNG alpha is composited onto white after conversion to 8 bits.
     """
+    if filename is not None and Path(filename).suffix.lower() not in SCAN_IMAGE_EXTENSIONS:
+        raise ImageDecodeError("unsupported")
     if not data:
-        raise ValueError("Görüntü verisi boş; PNG veya JPG/JPEG dosyası seçin.")
-    if not (data.startswith(_PNG_SIGNATURE) or data.startswith(b"\xff\xd8\xff")):
-        raise ValueError("Desteklenmeyen veya bozuk dosya; yalnızca PNG, JPG ve JPEG desteklenir.")
-    encoded = np.frombuffer(data, dtype=np.uint8)
-    image = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+        raise ImageDecodeError("empty")
+    png = data.startswith(_PNG_SIGNATURE)
+    if not png and not data.startswith(b"\xff\xd8"):
+        # Identify images such as a GIF renamed to .png without decoding pixels.
+        try:
+            with Image.open(BytesIO(data)):
+                pass
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise ImageDecodeError("corrupt") from exc
+        raise ImageDecodeError("unsupported")
+
+    try:
+        flag = cv2.IMREAD_UNCHANGED if png else cv2.IMREAD_COLOR
+        image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), flag)
+    except cv2.error as exc:
+        raise ImageDecodeError("corrupt") from exc
     if image is None or image.size == 0:
-        raise ValueError("Görüntü çözümlenemedi; dosya bozuk veya eksik olabilir.")
+        raise ImageDecodeError("corrupt")
+    if image.dtype == np.uint16:
+        image = cv2.convertScaleAbs(image, alpha=1 / 257)
+    if image.ndim == 2:
+        return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+    if image.shape[2] == 4:
+        alpha = image[:, :, 3:4].astype(np.uint16)
+        colors = image[:, :, :3].astype(np.uint16)
+        return ((colors * alpha + 255 * (255 - alpha) + 127) // 255).astype(np.uint8)
     return image
 
+
 def load_image(path: str | Path) -> np.ndarray:
-    """Diskten bir goruntu dosyasi yukler ve BGR NumPy dizisi olarak dondurur.
+    """Diskten görüntüyü, kanal sayısını ve bit derinliğini koruyarak okur.
 
     Problem
     -------
@@ -79,8 +94,8 @@ def load_image(path: str | Path) -> np.ndarray:
     Dondurur
     --------
     np.ndarray
-        BGR renk uzayinda uint8 goruntu dizisi.  Sekil: (H, W, 3) veya
-        alpha kanalli dosyalar icin (H, W, 4).
+        Gri (H, W), BGR (H, W, 3) veya BGRA (H, W, 4) görüntü. Kaynağın
+        bit derinliği korunur ve EXIF yönü uygulanmaz.
 
     Basarisiz Olabilir
     ------------------
@@ -93,14 +108,16 @@ def load_image(path: str | Path) -> np.ndarray:
     if not path.exists():
         raise FileNotFoundError(f"Görüntü dosyası bulunamadı: '{path}'")
 
-    if path.suffix.lower() not in _SUPPORTED_EXTENSIONS:
+    if path.suffix.lower() not in SCAN_IMAGE_EXTENSIONS:
         raise ValueError(
             f"Desteklenmeyen dosya uzantısı: '{path.suffix}'. "
-            f"Desteklenen uzantılar: {_SUPPORTED_EXTENSIONS}"
+            f"Desteklenen uzantılar: {SCAN_IMAGE_EXTENSIONS}"
         )
 
     # Unicode-safe yukleme: dosyayi ham bayt olarak oku, ardindan decode et
     buf = np.fromfile(str(path), dtype=np.uint8)
+    if buf.size == 0:
+        raise ValueError(f"Görüntü dosyası boş: '{path}'")
     img = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)
 
     if img is None:
@@ -144,10 +161,10 @@ def save_image(path: str | Path, img: np.ndarray) -> None:
     """
     path = Path(path)
 
-    if path.suffix.lower() not in _SUPPORTED_EXTENSIONS:
+    if path.suffix.lower() not in SCAN_IMAGE_EXTENSIONS:
         raise ValueError(
             f"Desteklenmeyen kayit uzantisi: '{path.suffix}'. "
-            f"Desteklenen uzantilar: {_SUPPORTED_EXTENSIONS}"
+            f"Desteklenen uzantilar: {SCAN_IMAGE_EXTENSIONS}"
         )
 
     path.parent.mkdir(parents=True, exist_ok=True)

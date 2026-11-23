@@ -12,24 +12,23 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.analysis.image_info import load_image
+from src.analysis.image_info import SCAN_IMAGE_EXTENSIONS, load_image_from_bytes
 from src.export.pdf import images_to_pdf
-from src.pipeline import PipelineConfig, process_image
-from src.scan import SCAN_MODES, ScanMode, make_scan
-
-
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
+from src.pipeline import process_image
+from src.preprocessing.illumination import flatten_background
+from src.scan import SCAN_MODES, SCAN_PIPELINE_CONFIG, ScanMode, make_scan
 
 
 def _image_files(source: Path) -> list[Path]:
     """Dosya veya klasördeki görüntüleri Unicode uyumlu ve sıralı döndürür."""
     if source.is_file():
-        if source.suffix.lower() not in IMAGE_SUFFIXES:
-            raise ValueError(f"Desteklenmeyen görüntü uzantısı: {source.suffix}")
+        if source.suffix.lower() not in SCAN_IMAGE_EXTENSIONS:
+            raise ValueError(f"{source}: PNG, JPG veya JPEG olarak kaydedin.")
         return [source]
     if source.is_dir():
         return sorted(
-            (path for path in source.rglob("*") if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES),
+            (path for path in source.rglob("*")
+             if path.is_file() and path.suffix.lower() in SCAN_IMAGE_EXTENSIONS),
             key=lambda path: str(path).casefold(),
         )
     raise FileNotFoundError(f"Girdi yolu bulunamadı: {source}")
@@ -49,22 +48,32 @@ def run_scan(
     if not files:
         raise ValueError(f"İşlenecek fotoğraf bulunamadı: {input_path}")
 
-    scans: list[np.ndarray] = []
-    config = PipelineConfig(allow_unrectified=allow_unrectified)
+    scans = []
+    excluded = []
     for path in files:
-        image = load_image(path)
-        result = process_image(image, config)
-        scan_source = result.rectified_image
-        if scan_source is None:
-            if result.detection.status != "ok" and not allow_unrectified:
+        try:
+            image = load_image_from_bytes(path.read_bytes(), filename=path.name)
+            result = process_image(image, SCAN_PIPELINE_CONFIG)
+            rectified = result.rectified_image is not None
+            if not rectified and not allow_unrectified:
                 raise ValueError(
-                    f"{path}: belge sınırı tespit edilemedi "
-                    f"({result.detection.status}: {result.detection.reason}); "
-                    "tam görüntüyle devam etmek için --allow-unrectified kullanın."
+                    f"Belge sınırı tespit edilemedi ({result.detection.status}: "
+                    f"{result.detection.reason}). Tam görüntü için --allow-unrectified kullanın."
                 )
-            scan_source = result.original
-        scans.append(make_scan(scan_source, mode))
+            scan_source = result.rectified_image if rectified else image
+            if mode != "original":
+                scan_source = flatten_background(scan_source)
+            scans.append(make_scan(
+                scan_source, mode, inset_fraction=0.01 if rectified else 0.0,
+                background_flattened=mode != "original",
+            ))
+        except (OSError, ValueError, TypeError, cv2.error) as exc:
+            excluded.append(f"{path}: {exc}")
 
+    if not scans:
+        raise ValueError("\n".join(excluded))
+    for message in excluded:
+        print(f"PDF'e alınmadı: {message}", file=sys.stderr)
     images_to_pdf(scans, Path(pdf_path), page_size=page_size, dpi=dpi)  # type: ignore[arg-type]
     return len(scans)
 

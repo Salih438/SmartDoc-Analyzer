@@ -2,48 +2,51 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, replace
+from collections import Counter
+from dataclasses import asdict, dataclass, replace
 import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
 import re
 import sys
-from typing import Any, get_args, get_type_hints
+from typing import Any, Literal, get_args, get_type_hints
+from zipfile import ZipFile
 
 import cv2
 import numpy as np
 import streamlit as st
+from streamlit.runtime.uploaded_file_manager import UploadedFile
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.components.comparison_view import render_comparisons
+from app.components.corner_editor import corner_editor
 from app.components.image_viewer import display_image
 from app.i18n import t
 from app.styles import inject_styles
+from app.workspace import PageEntry, PhotoAdjustment, UploadSource, queue_pages, resolve_page
 from src.analysis.histogram import plot_histogram
-from src.analysis.image_info import get_image_info, load_image_from_bytes
+from src.analysis.image_info import (
+    ImageDecodeError, SCAN_IMAGE_EXTENSIONS, get_image_info, load_image_from_bytes,
+)
 from src.document.detection import DetectionResult
+from src.document.perspective import four_point_transform, validate_manual_corners
 from src.evaluation.metrics import sharpness_laplacian_var
-from src.export.pdf import images_to_pdf
+from src.export.pdf import A4Orientation, images_to_pdf
+from src.export.pdf_pages import (
+    PDF_EXPORT_EDGE, PdfInputError, PdfPageReference, count_pdf_pages, merge_pdf_pages, render_pdf_page,
+)
 from src.ocr.engine import check_installation, correct_orientation, is_available, run_ocr
 from src.pipeline import PipelineConfig, PipelineResult, process_image, select_ocr_input
 from src.preprocessing.grayscale import to_grayscale
 from src.preprocessing.illumination import flatten_background
-from src.scan import SCAN_MODES, make_scan
+from src.scan import SCAN_MODES, SCAN_PIPELINE_CONFIG, ScanMode, make_scan
 
 
-TARA_CONFIG = PipelineConfig(
-    detect=True,
-    detection_fallback=True,
-    enhance="none",
-    denoise="none",
-    sharpen="none",
-    binarize="none",
-    morphology="none",
-)
+TARA_CONFIG = SCAN_PIPELINE_CONFIG
 MAX_CACHE_ENTRIES = 8
 MAX_SCAN_CACHE_ENTRIES = 32
 MAX_PDF_CACHE_ENTRIES = 8
@@ -62,9 +65,30 @@ CONFIG_WIDGETS = {
 
 
 @st.cache_data(show_spinner=False, max_entries=MAX_CACHE_ENTRIES)
-def _decode_uploaded_image(data: bytes) -> np.ndarray:
+def _decode_uploaded_image(data: bytes, filename: str) -> np.ndarray:
     """Safely cache image decoding by the uploaded file bytes."""
-    return load_image_from_bytes(data)
+    return load_image_from_bytes(data, filename=filename)
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def _cached_pdf_count(_data: bytes, digest: str) -> tuple[int, str | None]:
+    try:
+        return count_pdf_pages(_data), None
+    except PdfInputError as exc:
+        return 0, exc.reason
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def _cached_pdf_preview(_data: bytes, digest: str, index: int) -> np.ndarray:
+    return render_pdf_page(_data, index)
+
+
+@st.cache_data(show_spinner=False, max_entries=2)
+def _cached_combined_pdf(
+    _entries: list[PdfPageReference | np.ndarray], batch_key: tuple[str, ...],
+    mode: ScanMode, orientation: A4Orientation,
+) -> tuple[bytes | None, tuple[int, ...]]:
+    return merge_pdf_pages(_entries, orientation)
 
 
 @st.cache_data(show_spinner=False, max_entries=MAX_CACHE_ENTRIES)
@@ -111,12 +135,22 @@ def _cached_flattened_scan_source(
 
 
 @st.cache_data(show_spinner=False, max_entries=MAX_SCAN_CACHE_ENTRIES)
-def _cached_scan(_image: np.ndarray, image_key: str, mode: str) -> np.ndarray:
+def _cached_scan(
+    _image: np.ndarray, image_key: str, mode: ScanMode, rectified: bool = True,
+    turns: int = 0,
+) -> np.ndarray:
     """Cache inexpensive scan rendering by source identity and selected mode."""
-    if mode == "original":
-        return make_scan(_image, mode)  # type: ignore[arg-type]
-    flattened = _cached_flattened_scan_source(_image, image_key)
-    return make_scan(flattened, mode, background_flattened=True)  # type: ignore[arg-type]
+    source = _image if mode == "original" else _cached_flattened_scan_source(_image, image_key)
+    scan = make_scan(
+        source, mode, inset_fraction=0.01 if rectified else 0.0,
+        background_flattened=mode != "original",
+    )
+    return np.ascontiguousarray(np.rot90(scan, -turns)) if turns else scan
+
+
+@st.cache_data(show_spinner=False, max_entries=MAX_CACHE_ENTRIES)
+def _cached_manual_warp(_image: np.ndarray, content_key: str, corners: tuple) -> np.ndarray:
+    return four_point_transform(_image, np.asarray(corners, dtype=np.float32))[0]
 
 
 @st.cache_data(show_spinner=False, max_entries=MAX_PDF_CACHE_ENTRIES)
@@ -247,11 +281,42 @@ def _natural_sort_key(value: str) -> tuple[tuple[int, object], ...]:
     )
 
 
-def _encode_png(image: np.ndarray) -> bytes:
-    """Encode one image to PNG bytes."""
-    success, buffer = cv2.imencode(".png", image)
+def _load_sources(uploads: list[UploadedFile]) -> dict[str, UploadSource]:
+    totals = Counter(item.name.casefold() for item in uploads)
+    seen: Counter[str] = Counter()
+    sources = {}
+    for item in sorted(uploads, key=lambda upload: _natural_sort_key(upload.name)):
+        file_name = item.name.casefold()
+        seen[file_name] += 1
+        label = t("scan_duplicate", name=item.name, number=seen[file_name]) if totals[file_name] > 1 else item.name
+        data = item.getvalue()
+        digest = hashlib.sha256(data).hexdigest()
+        is_pdf = Path(item.name).suffix.casefold() == ".pdf"
+        page_count, issue = _cached_pdf_count(data, digest) if is_pdf else (1, None)
+        sources[f"{item.file_id}_{digest}"] = UploadSource(
+            item.name, label, data, digest, page_count, is_pdf, issue,
+        )
+    return sources
+
+
+def _source_preview(entry: PageEntry) -> np.ndarray:
+    source = entry.source
+    if source.is_pdf:
+        return _cached_pdf_preview(source.data, source.digest, entry.index)
+    return _decode_uploaded_image(source.data, source.filename)
+
+
+def _page_stem(entry: PageEntry) -> str:
+    stem = _safe_download_stem(entry.source.filename)
+    return f"{stem}_sayfa-{entry.index + 1:02d}" if entry.source.is_pdf else stem
+
+
+def _encode_image(image: np.ndarray, extension: Literal["png", "jpg"] = "png") -> bytes:
+    """Encode one BGR or grayscale image with its requested file format."""
+    parameters = [cv2.IMWRITE_JPEG_QUALITY, 95] if extension == "jpg" else []
+    success, buffer = cv2.imencode(f".{extension}", image, parameters)
     if not success:
-        raise ValueError("PNG çıktısı bellekte oluşturulamadı.")
+        raise ValueError(t("scan_raster_error"))
     return buffer.tobytes()
 
 
@@ -269,7 +334,7 @@ def _render_result(
     st.write({t("detection"): result.detection.status, t("rectified"): result.rectified})
     for warning in result.warnings:
         st.warning(warning)
-    if not result.rectified and result.detection.status != "ok":
+    if config.detect and not result.rectified and result.detection.status != "ok":
         st.info(t("warning_no_rectification"))
         return
     original_column, rectified_column = st.columns(2)
@@ -292,7 +357,7 @@ def _render_result(
     )
     if result.binary is not None:
         st.download_button(
-            t("advanced_png_download"), data=_encode_png(result.binary),
+            t("advanced_png_download"), data=_encode_image(result.binary),
             file_name=f"{source_stem}_sonuc.png", mime="image/png",
             key=f"{key_prefix}_result_png",
         )
@@ -305,22 +370,6 @@ def _render_result(
     )
 
 
-def _decode_records(uploaded_files: list[Any]) -> list[tuple[Any, bytes, np.ndarray]]:
-    """Decode uploaded images and present user-safe errors for invalid files."""
-    records = []
-    ordered_files = sorted(uploaded_files, key=lambda upload: _natural_sort_key(upload.name))
-    for index, item in enumerate(ordered_files):
-        payload = item.getvalue()
-        try:
-            image = _decode_uploaded_image(payload).copy()
-            if image.dtype != np.uint8:
-                raise TypeError("Desteklenen görüntü türü uint8 olmalıdır.")
-            records.append((item, payload, image))
-        except (TypeError, ValueError, cv2.error) as exc:
-            _show_error(f"{item.name}: {t('unsupported_upload')}", exc, f"upload_err_{index}")
-    return records
-
-
 def _render_empty_advanced(tabs: list[Any]) -> None:
     """Show localized empty states in each Advanced section."""
     for tab, key in zip(tabs, ("empty_analysis", "empty_detection", "empty_processing", "empty_comparison", "empty_export", "empty_ocr")):
@@ -328,18 +377,26 @@ def _render_empty_advanced(tabs: list[Any]) -> None:
             st.info(t(key))
 
 
-def _render_advanced(uploaded_files: list[Any]) -> None:
-    """Render existing analysis, detection, processing, comparison, export and OCR flows."""
+def _render_advanced(entry: PageEntry | None) -> None:
+    """Use the current workspace page for analysis and OCR."""
     config = _make_config()
     advanced = st.tabs(tuple(t(key) for key in ("analysis", "detection", "processing", "comparison", "export", "ocr")))
-    records = _decode_records(uploaded_files) if uploaded_files else []
-    if not records:
+    if entry is None:
         _render_empty_advanced(advanced)
         return
 
-    uploaded, payload, image = records[0]
-    image_key = hashlib.sha256(payload).hexdigest()
-    source_stem = _safe_download_stem(uploaded.name)
+    source = entry.source
+    try:
+        image = _source_preview(entry)
+    except (ImageDecodeError, PdfInputError) as exc:
+        reason = exc.reason if source.is_pdf else f"upload_{exc.reason}"
+        st.error(t("upload_error", filename=entry.label, detail=t(reason)))
+        _render_empty_advanced(advanced)
+        return
+    if source.is_pdf:
+        config = replace(config, detect=False, detection_fallback=False, allow_unrectified=True)
+    image_key = entry.content_key
+    source_stem = _page_stem(entry)
     config_key = json.dumps(asdict(config), sort_keys=True)
     try:
         result = _cached_pipeline(image, image_key, config_key)
@@ -350,29 +407,32 @@ def _render_advanced(uploaded_files: list[Any]) -> None:
 
     with advanced[0]:
         st.subheader(t("image_summary"))
-        display_image(st, image, t("original"))
+        display_image(st, image, entry.label)
         st.dataframe([info], width="stretch")
         figure, _ = plot_histogram(to_grayscale(image))
         st.pyplot(figure, clear_figure=True)
         figure.clear()
 
     with advanced[1]:
-        detection = result.detection
-        status_label = {"ok": t("status_ok"), "low_confidence": t("status_low"), "not_found": t("status_missing")}.get(detection.status, t("status_missing"))
-        st.write({t("status"): status_label, t("score"): round(detection.score, 4)})
-        with st.expander(t("details"), key="advanced_detection_details"):
-            st.write({t("detail_reason"): detection.reason})
-        display_image(st, _detection_overlay(image, detection), t("detection_overlay"))
-        columns = st.columns(2)
-        for column, debug_key, label in zip(columns, ("edges", "mask"), ("edge_map", "mask")):
-            with column:
-                value = detection.debug.get(debug_key)
-                if isinstance(value, np.ndarray):
-                    display_image(st, value, t(label))
-        candidates = detection.debug.get("candidates", [])
-        st.caption(f"{t('candidate_count')}: {len(candidates) if hasattr(candidates, '__len__') else 0}")
-        if detection.status != "ok":
-            st.warning(t("low_help"))
+        if source.is_pdf:
+            st.info(t("advanced_pdf_detection"))
+        else:
+            detection = result.detection
+            status_label = {"ok": t("status_ok"), "low_confidence": t("status_low"), "not_found": t("status_missing")}.get(detection.status, t("status_missing"))
+            st.write({t("status"): status_label, t("score"): round(detection.score, 4)})
+            with st.expander(t("details"), key="advanced_detection_details"):
+                st.write({t("detail_reason"): detection.reason})
+            display_image(st, _detection_overlay(image, detection), t("detection_overlay"))
+            columns = st.columns(2)
+            for column, debug_key, label in zip(columns, ("edges", "mask"), ("edge_map", "mask")):
+                with column:
+                    value = detection.debug.get(debug_key)
+                    if isinstance(value, np.ndarray):
+                        display_image(st, value, t(label))
+            candidates = detection.debug.get("candidates", [])
+            st.caption(f"{t('candidate_count')}: {len(candidates) if hasattr(candidates, '__len__') else 0}")
+            if detection.status != "ok":
+                st.warning(t("low_help"))
 
     with advanced[2]:
         st.caption(t("advanced_auto_note"))
@@ -437,231 +497,505 @@ def _render_advanced(uploaded_files: list[Any]) -> None:
                 )
 
 
-def _render_scan(uploaded_files: list[Any]) -> None:
-    """Render the simple automatic scan workflow."""
-    if not uploaded_files:
-        st.markdown(f'<div class="sd-card"><h3>{t("no_upload")}</h3><p>{t("no_upload_help")}</p></div>', unsafe_allow_html=True)
-        columns = st.columns(3)
-        for column, title, description in zip(
-            columns,
-            ("step_upload", "step_review", "step_download"),
-            ("step_upload_help", "step_review_help", "step_download_help"),
+@dataclass
+class ScanPage:
+    entry: PageEntry
+    adjustment: PhotoAdjustment = PhotoAdjustment()
+    image: np.ndarray | None = None
+    result: PipelineResult | None = None
+    scan: np.ndarray | None = None
+    scan_key: str | None = None
+    issue: str | None = None
+
+    @property
+    def ready(self) -> bool:
+        return self.entry.source.is_pdf or self.scan is not None
+
+
+def _process_scan_page(
+    entry: PageEntry, config_json: str, mode: ScanMode, allow_unrectified: bool,
+    adjustment: PhotoAdjustment = PhotoAdjustment(),
+) -> ScanPage:
+    page = ScanPage(entry, adjustment)
+    if entry.source.is_pdf:
+        return page
+
+    try:
+        page.image = _source_preview(entry)
+    except ImageDecodeError as exc:
+        page.issue = t(f"upload_{exc.reason}")
+        return page
+
+    try:
+        page.result = _cached_pipeline(page.image, entry.content_key, config_json, retain_intermediates=False)
+    except (TypeError, ValueError, cv2.error):
+        if adjustment.corners is None and not allow_unrectified:
+            page.issue = t("scan_page_error")
+            return page
+    try:
+        rectified = page.result.rectified_image if page.result is not None else None
+        kind = "automatic" if rectified is not None else "full"
+        if adjustment.corners is not None:
+            rectified = _cached_manual_warp(page.image, entry.content_key, adjustment.corners)
+            kind = "manual"
+        if rectified is not None or allow_unrectified:
+            source = rectified if rectified is not None else page.image
+            geometry_key = json.dumps((entry.content_key, kind, adjustment.corners), separators=(",", ":"))
+            page.scan = _cached_scan(source, geometry_key, mode, rectified is not None, adjustment.turns)
+            page.scan_key = json.dumps((geometry_key, mode, adjustment.turns), separators=(",", ":"))
+    except (TypeError, ValueError, cv2.error):
+        page.issue = t("scan_page_error")
+    return page
+
+
+def _render_page_list(
+    pages: dict[str, ScanPage], selected: str, excluded: set[str],
+    removed: dict[str, str], consented: set[str],
+) -> None:
+    ready = sum(page.ready for page in pages.values())
+    st.subheader(t("scan_pages"))
+    st.caption(t("scan_ready_count", count=ready, total=len(pages)))
+    order = list(pages)
+    with st.container(key="scan_page_list", gap="small"):
+        for index, (page_id, page) in enumerate(pages.items()):
+            is_selected = page_id == selected
+            with st.container(
+                key=f"scan_card_{'selected' if is_selected else 'idle'}_{page_id}",
+                border=True, gap="xsmall",
+            ):
+                with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+                    if page.image is not None:
+                        display_image(st, page.image, None, max_dimension=72, width=46)
+                    with st.container(width="stretch", gap="xxsmall"):
+                        st.text(t("scan_page_name", index=index + 1, filename=page.entry.label))
+                        if page.issue is not None:
+                            status, color = ("scan_unreadable" if page.image is None else "scan_failed", "red")
+                        elif page.entry.source.is_pdf:
+                            status, color = "scan_pdf_page", "gray"
+                        elif page.scan is not None:
+                            status = "scan_manual" if page.adjustment.corners is not None else (
+                                "scan_full_image" if page.result is None or not page.result.rectified else "status_ok"
+                            )
+                            color = "green"
+                        else:
+                            status = "status_low" if page.result.detection.status == "low_confidence" else "status_missing"
+                            color = "orange"
+                        st.badge(t(status), color=color)
+                if page.issue:
+                    st.error(t("upload_error", filename=page.entry.label, detail=page.issue))
+                if not is_selected:
+                    if st.button(t("select_page"), key=f"scan_select_{page_id}", width="stretch"):
+                        st.session_state["scan_selected_page"] = page_id
+                        st.rerun()
+                    continue
+                st.caption(t("scan_selected"))
+                with st.container(horizontal=True, gap="xsmall"):
+                    if st.button(
+                        t("move_up"), icon=":material/arrow_upward:",
+                        key=f"scan_up_{page_id}", disabled=index == 0, wrap=True,
+                    ):
+                        order[index - 1], order[index] = order[index], order[index - 1]
+                        st.session_state["scan_page_order"] = order
+                        st.rerun()
+                    if st.button(
+                        t("move_down"), icon=":material/arrow_downward:",
+                        key=f"scan_down_{page_id}", disabled=index == len(order) - 1, wrap=True,
+                    ):
+                        order[index], order[index + 1] = order[index + 1], order[index]
+                        st.session_state["scan_page_order"] = order
+                        st.rerun()
+                    if st.button(t("remove_page"), icon=":material/delete:", key=f"scan_remove_{page_id}", wrap=True):
+                        excluded.add(page_id)
+                        consented.discard(page_id)
+                        st.rerun()
+    if removed:
+        with st.expander(t("scan_removed", count=len(removed)), expanded=not pages):
+            for page_id, name in removed.items():
+                if st.button(t("scan_restore", filename=name), key=f"scan_restore_{page_id}", width="stretch"):
+                    excluded.remove(page_id)
+                    st.session_state["scan_selected_page"] = page_id
+                    st.rerun()
+
+
+def _render_corner_controls(
+    page_id: str, page: ScanPage, adjustments: dict[str, PhotoAdjustment],
+) -> bool:
+    if st.session_state.get("scan_edit_page") == page_id:
+        st.caption(t("corner_help"))
+        automatic = page.result.detection.corners if page.result is not None else None
+        corners = page.adjustment.corners
+        if corners is None and automatic is not None:
+            corners = tuple(map(tuple, automatic.tolist()))
+        action = corner_editor(
+            page.image, page.entry.content_key, list(corners or ()), automatic is not None,
+            key=f"scan_corner_editor_{page_id}",
+        )
+        if not action:
+            return True
+        action_type = action.get("type")
+        if action_type == "apply":
+            try:
+                corners = validate_manual_corners(action.get("points"), page.image.shape)
+            except ValueError as exc:
+                st.error(str(exc))
+                return True
+            adjustments[page_id] = replace(page.adjustment, corners=tuple(map(tuple, corners.tolist())))
+        elif action_type == "automatic" and automatic is not None:
+            adjustments[page_id] = replace(page.adjustment, corners=None)
+        elif action_type != "cancel":
+            return True
+        st.session_state.pop("scan_edit_page", None)
+        st.rerun()
+
+    with st.container(horizontal=True, gap="xsmall"):
+        if st.button(t("corner_edit"), key=f"scan_edit_{page_id}", icon=":material/crop:", wrap=True):
+            st.session_state["scan_edit_page"] = page_id
+            st.rerun()
+        if page.scan is not None and st.button(
+            t("scan_rotate"), key=f"scan_rotate_{page_id}", icon=":material/rotate_right:", wrap=True,
         ):
-            with column, st.container(border=True):
-                st.subheader(t(title))
-                st.caption(t(description))
+            adjustments[page_id] = replace(page.adjustment, turns=(page.adjustment.turns + 1) % 4)
+            st.rerun()
+    return False
+
+
+def _render_scan_preview(
+    page_id: str, page: ScanPage, consented: set[str], view: str,
+    adjustments: dict[str, PhotoAdjustment],
+) -> None:
+    if page.entry.source.is_pdf:
+        try:
+            image = _source_preview(page.entry)
+        except PdfInputError as exc:
+            st.error(t("upload_error", filename=page.entry.label, detail=t(exc.reason)))
+        else:
+            with st.container(key="scan_preview", border=True, horizontal_alignment="center"):
+                display_image(st, image, page.entry.label, max_dimension=900, width="content")
         return
 
-    scan_files = sorted(uploaded_files, key=lambda upload: _natural_sort_key(upload.name))
-    if len(scan_files) > MAX_UPLOAD_PAGES:
-        st.warning(t("page_limit"))
-        scan_files = scan_files[:MAX_UPLOAD_PAGES]
-    records = _decode_records(scan_files)
-    if not records:
-        return
-    excluded = set(st.session_state.get("scan_excluded_pages", []))
-    keyed_records: dict[str, tuple[Any, bytes, np.ndarray, str]] = {}
-    occurrences: dict[tuple[str, str], int] = {}
-    for record in records:
-        item, payload, image = record
-        image_key = hashlib.sha256(payload).hexdigest()
-        pair = (item.name.casefold(), image_key)
-        occurrence = occurrences.get(pair, 0)
-        occurrences[pair] = occurrence + 1
-        page_id = hashlib.sha256(f"{item.name}\0{image_key}\0{occurrence}".encode("utf-8")).hexdigest()
-        keyed_records[page_id] = (item, payload, image, image_key)
-    keyed_records = {key: value for key, value in keyed_records.items() if key not in excluded}
-    if not keyed_records:
-        st.info(t("no_upload_help"))
-        return
-    page_order = [key for key in st.session_state.get("scan_page_order", []) if key in keyed_records]
-    page_order.extend(key for key in keyed_records if key not in page_order)
-    st.session_state["scan_page_order"] = page_order
-    batch_key = hashlib.sha256("\0".join(page_order).encode("ascii")).hexdigest()
-    config_json = json.dumps(asdict(TARA_CONFIG), sort_keys=True)
-    processed: list[tuple[Any, bytes, np.ndarray, PipelineResult, str, str]] = []
-    status = st.status(t("scan_running"), expanded=False)
-    try:
-        for page_id in page_order:
-            item, payload, image, image_key = keyed_records[page_id]
-            result = _cached_pipeline(image, image_key, config_json, retain_intermediates=False)
-            processed.append((item, payload, image, result, image_key, page_id))
-        priorities = {"ok": 0, "low_confidence": 1, "not_found": 2}
-        overall_status = max(
-            (page[3].detection.status for page in processed),
-            key=lambda value: priorities.get(value, 2),
-        )
-        overall_label = {
-            "ok": t("found"),
-            "low_confidence": t("low_confidence"),
-            "not_found": t("not_found"),
-        }.get(overall_status, t("not_found"))
-        status.update(label=overall_label, state="complete", expanded=False)
-    except (TypeError, ValueError, cv2.error) as exc:
-        status.update(label=t("process_error"), state="error", expanded=True)
-        _show_error(t("process_error"), exc, "scan_pipeline_error")
+    if page.image is None:
+        st.info(t("scan_pick_readable"))
         return
 
-    st.subheader(t("file_count").format(count=len(processed)))
-    consented = set(st.session_state.get("scan_consented_pages", []))
-    for index, page in enumerate(processed):
-        item, _, page_image, page_result, _, page_id = page
-        page_status = page_result.detection.status
-        label = {
-            "ok": t("found"),
-            "low_confidence": t("low_confidence"),
-            "not_found": t("not_found"),
-        }.get(page_status, t("not_found"))
-        thumb, name, select_col, up_col, down_col, remove_col = st.columns([1, 4, 1.2, 0.8, 0.8, 0.8])
-        with thumb:
-            display_image(st, page_image, item.name, max_dimension=90)
-        with name:
-            st.caption(item.name)
-            badge_class = {"ok": "sd-ok", "low_confidence": "sd-warn", "not_found": "sd-error"}.get(page_status, "sd-error")
-            st.markdown(f'<span class="sd-status {badge_class}">{label}</span>', unsafe_allow_html=True)
-        with select_col:
-            if st.button(t("select_page"), key=f"scan_select_{page_id[:12]}"):
-                st.session_state["scan_selected_index"] = index
-                st.rerun()
-        with up_col:
-            if st.button(t("move_up"), key=f"scan_up_{page_id[:12]}", disabled=index == 0):
-                page_order[index - 1], page_order[index] = page_order[index], page_order[index - 1]
-                st.session_state["scan_page_order"] = page_order
-                st.session_state["scan_selected_index"] = index - 1
-                st.rerun()
-        with down_col:
-            if st.button(t("move_down"), key=f"scan_down_{page_id[:12]}", disabled=index == len(processed) - 1):
-                page_order[index + 1], page_order[index] = page_order[index], page_order[index + 1]
-                st.session_state["scan_page_order"] = page_order
-                st.session_state["scan_selected_index"] = index + 1
-                st.rerun()
-        with remove_col:
-            if st.button(t("remove_page"), key=f"scan_remove_{page_id[:12]}"):
-                excluded.add(page_id)
-                st.session_state["scan_excluded_pages"] = sorted(excluded)
-                st.session_state["scan_page_order"] = [key for key in page_order if key != page_id]
-                st.session_state["scan_selected_index"] = max(0, min(index, len(processed) - 2))
-                st.rerun()
-        if page_status != "ok" and page_id not in consented:
-            if st.button(t("approve_page"), key=f"scan_approve_{page_id[:12]}"):
-                consented.add(page_id)
-                st.session_state["scan_consented_pages"] = sorted(consented)
-                st.rerun()
-
-    priorities = {"ok": 0, "low_confidence": 1, "not_found": 2}
-    worst = max((page[3].detection.status for page in processed), key=lambda value: priorities.get(value, 2))
-    worst_label = {"ok": t("found"), "low_confidence": t("low_confidence"), "not_found": t("not_found")}[worst]
-    st.caption(f"{t('worst_status')}: {worst_label}")
-
-    selected = st.session_state.get("scan_selected_index", 0)
-    selected = max(0, min(int(selected), len(processed) - 1))
-    st.session_state["scan_selected_index"] = selected
-    item, payload, image, result, image_key, selected_page_id = processed[selected]
-    detection = result.detection
-    if overall_status == "ok":
-        st.markdown(f'<span class="sd-status sd-ok">{t("found")}</span>', unsafe_allow_html=True)
-        st.caption(t("found_help"))
-    elif overall_status == "low_confidence":
-        st.markdown(f'<span class="sd-status sd-warn">{t("low_confidence")}</span>', unsafe_allow_html=True)
-        st.warning(t("low_help"))
-    else:
-        st.markdown(f'<span class="sd-status sd-error">{t("not_found")}</span>', unsafe_allow_html=True)
-        st.warning(t("not_found_help"))
-    selected_failed = detection.status != "ok"
-    if selected_failed and selected_page_id not in consented:
-        st.warning(t("warning_no_rectification"))
-
-    mode_labels = [t(SCAN_LABELS[mode]) for mode in SCAN_MODES]
-    mode_label = st.segmented_control(t("scan_mode"), mode_labels, default=mode_labels[0], key="scan_mode")
-    selected_mode = SCAN_MODES[mode_labels.index(mode_label)] if mode_label in mode_labels else "color"
-    st.caption(t("page_order"))
-
-    source = result.rectified_image if result.rectified_image is not None else image
-    if selected_failed and selected_page_id not in consented:
-        left, right = st.columns(2)
-        with left:
-            display_image(st, _detection_overlay(image, detection), t("original"))
-        with right:
-            st.info(t("not_found_help"))
+    if _render_corner_controls(page_id, page, adjustments):
         return
+    if page.scan is not None:
+        if page.adjustment.corners is not None:
+            st.caption(t("scan_manual_active"))
+        elif page.result is not None and page.result.rectified:
+            st.caption(t("scan_automatic_active"))
+        else:
+            st.caption(t("scan_full_active"))
+        if page.adjustment.turns:
+            st.caption(t("scan_turns_active", degrees=90 * page.adjustment.turns))
 
-    try:
-        scan_image = _cached_scan(source, image_key, selected_mode)
-        pending_pages = [
-            page for page in processed
-            if page[3].detection.status != "ok" and page[5] not in consented
-        ]
-        pdf_sources = []
-        if not pending_pages:
-            for _, _, page_image, page_result, page_key, _ in processed:
-                page_source = page_result.rectified_image if page_result.rectified_image is not None else page_image
-                pdf_sources.append(_cached_scan(page_source, page_key, selected_mode))
-        orientation_label = st.selectbox(
-            t("a4_orientation"),
-            (t("orientation_auto"), t("orientation_portrait"), t("orientation_landscape")),
-            key="scan_a4_orientation",
-        )
-        orientation = {
-            t("orientation_auto"): "auto",
-            t("orientation_portrait"): "portrait",
-            t("orientation_landscape"): "landscape",
-        }[orientation_label]
-        pdf_bytes = (
-            _cached_pdf(pdf_sources, batch_key, selected_mode, "a4", orientation)
-            if pdf_sources else None
-        )
-    except (TypeError, ValueError, OSError, cv2.error) as exc:
-        _show_error(t("scan_error"), exc, "scan_error_details")
-        return
+    photo = page.image
+    if view != "scan_final" or page.scan is None:
+        if page.adjustment.corners is not None:
+            photo = photo.copy()
+            outline = np.rint(np.asarray(page.adjustment.corners)).astype(np.int32)
+            cv2.polylines(photo, [outline], True, (229, 70, 79), 3)
+        elif page.result is not None:
+            photo = _detection_overlay(page.image, page.result.detection)
+    with st.container(key="scan_preview", border=True, horizontal_alignment="center"):
+        if page.scan is None:
+            display_image(st, photo, t("scan_source"), max_dimension=670, width="content")
+        elif view == "scan_compare":
+            left, right = st.columns(2, gap="small")
+            with left:
+                display_image(st, photo, t("scan_source"), max_dimension=670, width="content")
+            with right:
+                display_image(st, page.scan, t("scan_final"), max_dimension=670, width="content")
+        elif view == "scan_source":
+            display_image(st, photo, t("scan_source"), max_dimension=670, width="content")
+        else:
+            display_image(st, page.scan, t("scan_final"), max_dimension=670, width="content")
 
-    st.session_state["scan_result_key"] = (batch_key, selected_mode)
-    if pending_pages:
-        st.warning(t("pending_pages"))
-
-    left, right = st.columns(2)
-    with left, st.container(border=True):
-        st.subheader(t("original"))
-        display_image(st, _detection_overlay(image, detection), item.name)
-    with right, st.container(border=True):
-        st.subheader(t("scan_result"))
-        display_image(st, scan_image, t(SCAN_LABELS[selected_mode]))
-
-    buttons = st.columns([2, 1])
-    if pdf_bytes is not None:
-        with buttons[0]:
-            st.download_button(
-                t("pdf_download"), data=pdf_bytes,
-                file_name="tarama.pdf" if len(pdf_sources) > 1 else f"{_safe_download_stem(item.name)}_tarama.pdf",
-                mime="application/pdf", type="primary", width="stretch", key="scan_pdf_download",
-            )
-    with buttons[1]:
+    if page.scan is None and page.issue is None:
+        st.warning(t("scan_needs_review", filename=page.entry.label))
+        if st.button(t("approve_page"), key=f"scan_approve_{page_id}", width="stretch"):
+            consented.add(page_id)
+            st.rerun()
+    if page.adjustment.corners is not None and page.scan is not None:
         st.download_button(
-            t("png_download"), data=_encode_png(scan_image),
-            file_name=f"{_safe_download_stem(item.name)}_tarama.png",
-            mime="image/png", width="stretch", key="scan_png_download",
+            t("corner_download"), data=json.dumps({"corners": page.adjustment.corners}, indent=2),
+            file_name=f"{_page_stem(page.entry)}.manual.corners.json", mime="application/json",
+            key=f"scan_manual_json_{page_id}", on_click="ignore",
         )
+
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def _cached_raster_export(
+    _entry: PageEntry, content_key: str, extension: Literal["png", "jpg"],
+    _scan: np.ndarray | None = None,
+) -> bytes:
+    source = _entry.source
+    if _scan is not None:
+        image = _scan
+    elif source.is_pdf:
+        image = render_pdf_page(source.data, _entry.index, max_edge=PDF_EXPORT_EDGE)
+    else:
+        image = _source_preview(_entry)
+    return _encode_image(image, extension)
+
+
+def _render_raster_export(pages: dict[str, ScanPage], selected: str) -> None:
+    candidates = {
+        key: page for key, page in pages.items()
+        if page.entry.source.is_pdf or page.image is not None
+    }
+    if not candidates:
+        return
+
+    with st.expander(t("scan_raster_title"), key="scan_raster_export", on_change="rerun") as panel:
+        if not panel.open:
+            return
+        st.caption(t("scan_raster_help"))
+        extension = st.selectbox(
+            t("scan_raster_format"), ("png", "jpg"),
+            format_func=str.upper, key="scan_raster_format",
+        )
+        chosen = st.multiselect(
+            t("scan_raster_pages"), list(candidates),
+            placeholder=t("scan_raster_current_page"),
+            format_func=lambda key: candidates[key].entry.label, key="scan_raster_pages",
+        )
+        export_ids = set(chosen) or {selected}
+        picked = [page for key, page in candidates.items() if key in export_ids]
+        if not picked:
+            st.caption(t("scan_raster_pick"))
+            return
+
+        photo_source = "scan"
+        if any(not page.entry.source.is_pdf for page in picked):
+            photo_source = st.selectbox(
+                t("scan_raster_photo_input"), ("scan", "source"),
+                format_func=lambda value: t(f"scan_raster_photo_{value}"), key="scan_raster_photo_source",
+            )
+        outputs = []
+        for page in picked:
+            entry = page.entry
+            scan = page.scan if photo_source == "scan" else None
+            try:
+                data = _cached_raster_export(
+                    entry, page.scan_key if scan is not None else entry.content_key, extension, scan,
+                )
+            except (PdfInputError, ImageDecodeError, ValueError, cv2.error):
+                st.error(t("upload_error", filename=entry.label, detail=t("scan_raster_error")))
+            else:
+                outputs.append((entry, data))
+        if not outputs:
+            return
+
+        st.caption(t("scan_output_count", format=extension.upper(), count=len(outputs)))
+        st.text(" → ".join(entry.label for entry, _ in outputs))
+        if len(outputs) == 1:
+            entry, data = outputs[0]
+            filename = f"{_page_stem(entry)}.{extension}"
+            mime = "image/png" if extension == "png" else "image/jpeg"
+            label = t("scan_raster_download", format=extension.upper())
+        else:
+            buffer = BytesIO()
+            with ZipFile(buffer, mode="w") as archive:
+                for index, (entry, data) in enumerate(outputs, 1):
+                    archive.writestr(f"{index:02d}_{_page_stem(entry)}.{extension}", data)
+            data = buffer.getvalue()
+            filename, mime = f"sayfalar_{extension}.zip", "application/zip"
+            label = t("scan_zip_download")
+        st.download_button(
+            label, data=data, file_name=filename, mime=mime,
+            width="stretch", key="scan_raster_download", on_click="ignore",
+        )
+
+
+def _render_scan_output(
+    pages: dict[str, ScanPage], selected: str, mode: ScanMode, source_errors: list[str],
+) -> None:
+    current = pages[selected]
+    ready = [page for page in pages.values() if page.ready]
+    pending = [page.entry.label for page in pages.values() if not page.ready and page.issue is None]
+    invalid = source_errors + [page.entry.label for page in pages.values() if page.issue]
+    if invalid:
+        st.warning(t("scan_pdf_excluded", names=", ".join(invalid)))
+    if pending:
+        st.info(t("scan_pdf_pending", names=", ".join(pending)))
+    if any(not page.entry.source.is_pdf for page in pages.values()):
+        orientation = st.selectbox(
+            t("scan_photo_orientation"), ("auto", "portrait", "landscape"),
+            format_func=lambda value: t(f"orientation_{value}"), key="scan_a4_orientation",
+            disabled=not ready or bool(pending),
+        )
+    else:
+        orientation = "auto"
+    if any(page.entry.source.is_pdf for page in pages.values()):
+        st.caption(t("scan_pdf_native_size"))
+
+    pdf_bytes = None
+    if ready and not pending:
+        try:
+            if any(page.entry.source.is_pdf for page in ready):
+                entries = [
+                    PdfPageReference(page.entry.source.data, page.entry.index)
+                    if page.entry.source.is_pdf else page.scan
+                    for page in ready
+                ]
+                keys = tuple(page.scan_key or page.entry.content_key for page in ready)
+                pdf_bytes, failed = _cached_combined_pdf(entries, keys, mode, orientation)
+                if failed:
+                    omitted = [ready[position].entry.label for position in failed]
+                    st.warning(t("scan_pdf_excluded", names=", ".join(omitted)))
+                    ready = [page for position, page in enumerate(ready) if position not in failed]
+            else:
+                batch_key = hashlib.sha256(json.dumps([page.scan_key for page in ready]).encode("ascii")).hexdigest()
+                pdf_bytes = _cached_pdf([page.scan for page in ready], batch_key, mode, "a4", orientation)
+        except (OSError, ValueError, TypeError, cv2.error):
+            st.error(t("scan_pdf_error"))
+    if pdf_bytes is not None:
+        st.caption(t("scan_output_count", format="PDF", count=len(ready)))
+        st.text(" → ".join(page.entry.label for page in ready))
+
+    if current.scan is not None and pdf_bytes is not None:
+        pdf_action, png_action = st.columns([1.4, 1], gap="small")
+    else:
+        pdf_action = png_action = st
+    if pdf_bytes is not None:
+        filename = "tarama.pdf" if len(ready) > 1 else f"{_page_stem(ready[0].entry)}_tarama.pdf"
+        label = t("scan_download_pdf") if any(page.entry.source.is_pdf for page in ready) else t("pdf_download")
+        pdf_action.download_button(
+            label, data=pdf_bytes, file_name=filename, mime="application/pdf",
+            type="primary", width="stretch", key="scan_pdf_download", on_click="ignore",
+        )
+    if current.scan is not None:
+        png_action.download_button(
+            t("png_download"), data=_encode_image(current.scan),
+            file_name=f"{_page_stem(current.entry)}_tarama.png",
+            mime="image/png", width="stretch", key="scan_png_download", on_click="ignore",
+        )
+    _render_raster_export(pages, selected)
+
+
+def _render_scan(
+    entries: dict[str, PageEntry], selected: str, excluded: set[str], removed: dict[str, str],
+    consented: set[str], overflow: list[str], source_errors: list[str],
+    adjustments: dict[str, PhotoAdjustment],
+) -> None:
+    if not entries and not removed:
+        return
+
+    order = list(entries)
+    layout = st.container(key="scan_layout")
+    list_column, workspace = layout.columns([1, 2.35], gap="medium")
+    mode: ScanMode = "color"
+    view = "scan_final"
+    with workspace, st.container(key="scan_workspace", border=True, gap="small"):
+        st.subheader(t("scan_preview_title"))
+        if selected:
+            entry = entries[selected]
+            st.text(t("scan_page_of", index=order.index(selected) + 1, total=len(order), filename=entry.label))
+            if any(not item.source.is_pdf for item in entries.values()):
+                mode_labels = [t(SCAN_LABELS[option]) for option in SCAN_MODES]
+                mode_label = st.segmented_control(
+                    t("scan_photo_mode"), mode_labels, default=mode_labels[0], key="scan_mode", wrap=True,
+                )
+                if mode_label in mode_labels:
+                    mode = SCAN_MODES[mode_labels.index(mode_label)]
+            if not entry.source.is_pdf:
+                views = ("scan_final", "scan_source", "scan_compare")
+                view = st.segmented_control(
+                    t("scan_preview_type"), views, default=views[0], format_func=t,
+                    key="scan_preview_type", wrap=True, label_visibility="collapsed",
+                ) or views[0]
+            preview = st.container()
+            export = st.container(key="scan_export")
+        else:
+            st.info(t("scan_all_removed"))
+
+    config_json = json.dumps(asdict(TARA_CONFIG), sort_keys=True)
+    pages = {
+        page_id: _process_scan_page(
+            entry, config_json, mode, page_id in consented, adjustments.get(page_id, PhotoAdjustment()),
+        )
+        for page_id, entry in entries.items()
+    }
+    with list_column, st.container(key="scan_pages", border=True, gap="small"):
+        _render_page_list(pages, selected, excluded, removed, consented)
+        if overflow:
+            st.warning(t("scan_over_limit", count=MAX_UPLOAD_PAGES, names="; ".join(overflow)))
+    if selected:
+        with preview:
+            _render_scan_preview(selected, pages[selected], consented, view, adjustments)
+        with export:
+            _render_scan_output(pages, selected, mode, source_errors)
+
+
+def _render_workspace(uploads: list[UploadedFile], is_scan: bool) -> None:
+    sources = _load_sources(uploads)
+    invalid = [source for source in sources.values() if source.issue]
+    for source in invalid:
+        st.error(t("upload_error", filename=source.label, detail=t(source.issue)))
+
+    excluded: set[str] = st.session_state.setdefault("scan_excluded_pages", set())
+    consented: set[str] = st.session_state.setdefault("scan_consented_pages", set())
+    adjustments: dict[str, PhotoAdjustment] = st.session_state.setdefault("scan_adjustments", {})
+    removed = {}
+    for page_id in tuple(excluded):
+        entry = resolve_page(page_id, sources)
+        if entry is None:
+            excluded.discard(page_id)
+        else:
+            removed[page_id] = entry.label
+    consented.intersection_update(key for key in tuple(consented) if resolve_page(key, sources) is not None)
+    for page_id in tuple(adjustments):
+        if resolve_page(page_id, sources) is None:
+            del adjustments[page_id]
+    pages, overflow = queue_pages(sources, st.session_state.get("scan_page_order", []), excluded, MAX_UPLOAD_PAGES)
+    st.session_state["scan_page_order"] = list(pages)
+    selected = st.session_state.get("scan_selected_page")
+    if selected not in pages:
+        selected = next(iter(pages), "")
+        st.session_state["scan_selected_page"] = selected
+    if not is_scan or st.session_state.get("scan_edit_page") != selected:
+        st.session_state.pop("scan_edit_page", None)
+
+    if is_scan:
+        _render_scan(pages, selected, excluded, removed, consented, overflow, [source.label for source in invalid], adjustments)
+    else:
+        if pages:
+            selected = st.selectbox(
+                t("advanced_selected_page"), list(pages), index=list(pages).index(selected),
+                format_func=lambda key: pages[key].label, key="advanced_page",
+            )
+            st.session_state["scan_selected_page"] = selected
+        _render_advanced(pages.get(selected))
 
 
 def main() -> None:
-    """Render the default scan screen and opt-in Advanced workspace."""
+    """Render the shared Scan and Advanced workspace."""
     st.set_page_config(
-        page_title="SmartDoc", page_icon="📄", layout="wide",
+        page_title=t("brand"), page_icon=":material/document_scanner:", layout="wide",
         initial_sidebar_state="collapsed",
     )
     inject_styles()
-    st.markdown(f'<div class="sd-title">{t("brand")}</div><div class="sd-subtitle">{t("subtitle")}</div>', unsafe_allow_html=True)
-    view = st.segmented_control(
-        t("workspace"), (t("scan"), t("advanced")),
-        default=t("scan"), key="main_view", label_visibility="collapsed",
-    )
-    uploaded_files = st.file_uploader(
-        t("upload"), type=("png", "jpg", "jpeg"), accept_multiple_files=True,
-        key="document_upload", help=t("upload_help"),
-    ) or []
-    if view == t("advanced"):
-        _render_advanced(uploaded_files)
-    else:
-        _render_scan(uploaded_files)
+    with st.container(key="scan_header", horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+        st.title(t("brand"), width="content")
+        view = st.segmented_control(
+            t("workspace"), (t("scan"), t("advanced")),
+            default=t("scan"), key="main_view", label_visibility="collapsed", wrap=True,
+        )
+    is_scan = view != t("advanced")
+    with st.container(key="scan_upload", border=True, gap="small"):
+        st.subheader(t("workspace_upload"))
+        if is_scan and not st.session_state.get("document_upload"):
+            st.write(t("workspace_subtitle"))
+        st.caption(t("workspace_upload_limit", count=MAX_UPLOAD_PAGES, megabytes=st.get_option("server.maxUploadSize")))
+        uploaded_files = st.file_uploader(
+            t("workspace_upload"), type=("pdf", *(suffix[1:] for suffix in SCAN_IMAGE_EXTENSIONS)),
+            accept_multiple_files=True, label_visibility="collapsed", key="document_upload",
+        ) or []
+        if uploaded_files:
+            st.caption(t("workspace_file_count", count=len(uploaded_files)))
+    _render_workspace(uploaded_files, is_scan)
 
 
 if __name__ == "__main__":

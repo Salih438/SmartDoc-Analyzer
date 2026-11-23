@@ -63,7 +63,7 @@ def run() -> None:
                      "CER": f"{cer(ground_text, predicted_text):.6f}" if ground_text is not None and predicted_text else "",
                      "WER": f"{wer(ground_text, predicted_text):.6f}" if ground_text is not None and predicted_text else ""})
     output.parent.mkdir(parents=True, exist_ok=True)
-    fields = list(rows[0]) if rows else ["Dosya", "Durum", "KoseHata_px", "KoseHata_oran", "IoU", "CER", "WER"]
+    fields = ("Dosya", "Durum", "KoseHata_px", "KoseHata_oran", "IoU", "CER", "WER")
     with output.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
         writer.writeheader()

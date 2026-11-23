@@ -40,6 +40,28 @@ def compute_output_size(corners: np.ndarray) -> tuple[int, int]:
     return max(1, int(round(width))), max(1, int(round(height)))
 
 
+def validate_manual_corners(corners: object, image_shape: tuple[int, ...]) -> np.ndarray:
+    """Validate the user's order and return canonical corners in source pixels."""
+    try:
+        points = np.asarray(corners, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Belge çevresinde dört geçerli nokta seç.") from exc
+    if points.shape != (4, 2) or not np.isfinite(points).all():
+        raise ValueError("Belge çevresinde dört geçerli nokta seç.")
+    height, width = image_shape[:2]
+    if (points < 0).any() or (points > (width - 1, height - 1)).any():
+        raise ValueError("Tüm köşeler fotoğrafın sınırları içinde olmalı.")
+    contour = points.astype(np.float32)
+    if len(np.unique(contour, axis=0)) != 4:
+        raise ValueError("Dört köşe farklı noktalarda olmalı.")
+    if not cv2.isContourConvex(contour):
+        raise ValueError("Köşeleri belge çevresinde sırala. Kenarlar kesişmemeli ve içe katlanmamalı.")
+    edges = np.linalg.norm(contour - np.roll(contour, 1, axis=0), axis=1)
+    if min(edges.min(), *cv2.minAreaRect(contour)[1]) < 8:
+        raise ValueError("Dörtgen çok dar. Köşeleri açarak en az 8 piksel genişliğinde bir alan seç.")
+    return order_corners(contour)
+
+
 def _validate_quad(corners: np.ndarray) -> np.ndarray:
     p = order_corners(corners)
     area = abs(float(cv2.contourArea(p.reshape(-1, 1, 2))))

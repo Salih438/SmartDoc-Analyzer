@@ -7,6 +7,8 @@ import csv
 from pathlib import Path
 import sys
 
+import cv2
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -65,7 +67,7 @@ def run() -> None:
                 "Kontrast_sonra": after.get("std_contrast", ""),
                 "Keskinlik_sonra": after.get("sharpness", ""),
             })
-        except (OSError, ValueError, TypeError) as exc:
+        except (OSError, ValueError, TypeError, cv2.error) as exc:
             rows.append({"Dosya": str(path), "Durum": "error", "Uyarılar": str(exc)})
     out_dir.mkdir(parents=True, exist_ok=True)
     with (out_dir / "summary.csv").open("w", newline="", encoding="utf-8") as handle:

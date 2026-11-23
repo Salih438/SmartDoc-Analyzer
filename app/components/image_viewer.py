@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+from typing import Literal
 
 
 def preview_image(image: np.ndarray, max_dimension: int = 1400) -> np.ndarray:
@@ -18,7 +19,10 @@ def preview_image(image: np.ndarray, max_dimension: int = 1400) -> np.ndarray:
     return cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
 
-def display_image(st, image: np.ndarray, caption: str, max_dimension: int = 1400) -> None:
+def display_image(
+    st, image: np.ndarray, caption: str | None, max_dimension: int = 1400,
+    *, width: int | Literal["content", "stretch"] = "stretch",
+) -> None:
     """Render an OpenCV image as RGB without changing the processing source."""
     shown = preview_image(image, max_dimension)
     if shown.ndim == 2:
@@ -27,4 +31,4 @@ def display_image(st, image: np.ndarray, caption: str, max_dimension: int = 1400
         shown = cv2.cvtColor(shown, cv2.COLOR_BGR2RGB)
     elif shown.shape[2] == 4:
         shown = cv2.cvtColor(shown, cv2.COLOR_BGRA2RGBA)
-    st.image(shown, caption=caption, width="stretch")
+    st.image(shown, caption=caption, alt=caption or "", width=width)
