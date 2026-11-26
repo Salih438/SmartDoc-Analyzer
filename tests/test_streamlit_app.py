@@ -73,9 +73,16 @@ def test_streamlit_app_launches_and_uploaded_image_renders_tabs() -> None:
     app.file_uploader[0].set_value(("örnek.png", _encoded_image(), "image/png"))
     app.run(timeout=20)
     assert not app.exception
-    assert app.get("download_button") or any(
-        str(button.key).startswith("scan_approve_") for button in app.button
-    )
+    assert app.button(key="prepare_pdf")
+    assert not app.get("download_button")
+
+
+def _prepare(app, extension="pdf"):
+    if app.segmented_control(key="output_format").value != extension:
+        app.segmented_control(key="output_format").set_value(extension).run(timeout=30)
+    app.button(key=f"prepare_{extension}").click().run(timeout=30)
+    assert not app.exception
+    return app.session_state["prepared_output"]
 
 
 def _show_advanced(app):
@@ -95,7 +102,7 @@ def test_not_found_warns_and_pipeline_does_not_emit_output_without_opt_in() -> N
     assert not app.get("download_button")
     next(button for button in app.button if button.label == t("approve_page")).click().run(timeout=30)
     assert not app.exception
-    assert any(button.key == "scan_pdf_download" for button in app.get("download_button"))
+    assert _prepare(app).data.startswith(b"%PDF")
 
 
 def test_pipeline_results_render_in_processing_and_export_tabs_without_duplicate_ids() -> None:
@@ -168,19 +175,14 @@ def test_scan_tab_pipeline_scan_and_pdf_download_button() -> None:
     app.file_uploader[0].set_value(("belge.png", encoded.tobytes(), "image/png"))
     app.run(timeout=20)
     assert not app.exception
-    if not any(button.key == "scan_pdf_download" for button in app.get("download_button")):
+    if any(button.key.startswith("scan_approve_") for button in app.button):
         next(button for button in app.button if button.key.startswith("scan_approve_")).click().run(timeout=30)
-    assert any(button.label == t("png_download") for button in app.get("download_button"))
-    pdf_button = next(
-        button for button in app.get("download_button") if button.label == t("pdf_download")
-    )
-    assert pdf_button.proto.url.startswith("data:application/pdf") or pdf_button.proto.url
-
+    assert _prepare(app).data.startswith(b"%PDF")
+    assert _prepare(app, "png").data.startswith(b"\x89PNG")
     app.segmented_control(key="scan_mode").set_value(t("mode_bw")).run(timeout=30)
     assert not app.exception
-    assert {button.key for button in app.get("download_button")} >= {
-        "scan_png_download", "scan_pdf_download"
-    }
+    assert not app.get("download_button")
+    assert _prepare(app, "png").data.startswith(b"\x89PNG")
     assert app.segmented_control(key="scan_mode").value == t("mode_bw")
 
 
@@ -203,10 +205,11 @@ def test_scan_uploads_multiple_pages_into_one_a4_pdf() -> None:
 
     assert not app.exception
     assert any("broken.png" in item.value for item in app.error)
-    assert any(t("scan_pdf_excluded", names="broken.png") == item.value for item in app.warning)
-    assert any(button.key == "scan_pdf_download" for button in app.get("download_button"))
-    pdf_button = next(button for button in app.get("download_button") if button.key == "scan_pdf_download")
-    assert pdf_button.proto.url.endswith(".pdf")
+    app.checkbox(key="export_all").check().run(timeout=30)
+    result = _prepare(app)
+    assert len(result.included) == 2 and len(result.omitted) == 1
+    assert "broken.png" in result.omitted[0]
+    assert app.get("download_button")[0].proto.url.endswith(".pdf")
 
 
 def test_scan_auto_mode_change_keeps_result_and_pdf_download() -> None:
@@ -220,18 +223,16 @@ def test_scan_auto_mode_change_keeps_result_and_pdf_download() -> None:
     app = _app_test().run()
     app.file_uploader[0].set_value(("auto.png", encoded.tobytes(), "image/png"))
     app.run(timeout=30)
-    if not any(button.key == "scan_pdf_download" for button in app.get("download_button")):
+    if any(button.key.startswith("scan_approve_") for button in app.button):
         next(button for button in app.button if button.key.startswith("scan_approve_")).click().run(timeout=30)
-    assert not app.exception
-    before = next(button.proto.url for button in app.get("download_button") if button.key == "scan_pdf_download")
+    before = _prepare(app).data
     app.segmented_control(key="scan_mode").set_value(t("mode_gray")).run(timeout=30)
-    assert not app.exception
-    assert app.segmented_control(key="scan_mode").value == t("mode_gray")
-    after = next(button.proto.url for button in app.get("download_button") if button.key == "scan_pdf_download")
+    assert not app.get("download_button")
+    after = _prepare(app).data
     assert before != after
     app.selectbox(key="scan_a4_orientation").set_value("landscape").run(timeout=30)
-    rotated = next(button.proto.url for button in app.get("download_button") if button.key == "scan_pdf_download")
-    assert after != rotated
+    assert not app.get("download_button")
+    assert after != _prepare(app).data
 
 
 def test_advanced_controls_are_not_rendered_on_scan_and_reset_to_defaults() -> None:
@@ -288,7 +289,7 @@ def test_reuploading_removed_file_starts_with_fresh_approval() -> None:
     app = _app_test().run()
     app.file_uploader[0].set_value(upload).run(timeout=30)
     next(button for button in app.button if button.key.startswith("scan_approve_")).click().run(timeout=30)
-    assert any(button.key == "scan_pdf_download" for button in app.get("download_button"))
+    assert _prepare(app).data.startswith(b"%PDF")
     next(button for button in app.button if button.key.startswith("scan_remove_")).click().run(timeout=30)
     assert not app.get("download_button")
     app.file_uploader[0].set_value([]).run(timeout=30)
@@ -311,12 +312,14 @@ def test_unapproved_page_in_a_batch_can_be_excluded_while_valid_page_stays_ready
         ("01-gecerli.png", document.tobytes(), "image/png"),
         ("02-onay.png", uniform.tobytes(), "image/png"),
     ]).run(timeout=30)
-    assert any(item.value == t("scan_pdf_pending", names="02-onay.png") for item in app.info)
-    assert {button.key for button in app.get("download_button")} == {"scan_png_download"}
+    app.checkbox(key="export_all").check().run(timeout=30)
+    partial = _prepare(app)
+    assert len(partial.included) == 1 and "02-onay.png" in partial.omitted[0]
     next(button for button in app.button if button.key.startswith("scan_select_")).click().run(timeout=30)
     next(button for button in app.button if button.key.startswith("scan_remove_")).click().run(timeout=30)
-    assert not app.exception
-    assert {button.key for button in app.get("download_button")} == {"scan_pdf_download", "scan_png_download"}
+    assert not app.get("download_button")
+    result = _prepare(app)
+    assert result.data.startswith(b"%PDF") and not result.omitted
 
 
 def test_detection_overlay_only_uses_status_appropriate_edges() -> None:

@@ -7,7 +7,7 @@ import pytest
 from app.i18n import t
 from src.export import pdf_pages
 from tests.pdf_samples import sample_pdf
-from tests.test_streamlit_app import _app_test, _show_advanced
+from tests.test_streamlit_app import _app_test, _prepare, _show_advanced
 
 
 def _photo(width: int, level: int) -> bytes:
@@ -55,7 +55,8 @@ def test_pdf_workspace_only_renders_active_preview_and_advanced_uses_same_page(m
     assert rendered == [0]
     order = app.session_state["scan_page_order"]
     assert len(order) == 3
-    assert any(button.key == "scan_pdf_download" for button in app.get("download_button"))
+    assert not app.get("download_button")
+    assert _prepare(app).data.startswith(b"%PDF")
 
     _select(app, order[1])
     assert rendered == [0, 1]
@@ -70,7 +71,6 @@ def test_pdf_workspace_only_renders_active_preview_and_advanced_uses_same_page(m
 def test_raster_export_follows_preview_until_pages_are_explicitly_selected():
     data = sample_pdf(("EXPORT A", 300, 460, 0), ("EXPORT B", 280, 420, 0), ("EXPORT C", 420, 280, 0))
     app = _app_test().run()
-    app.session_state["scan_raster_export"] = True
     app.file_uploader[0].set_value(("exports.pdf", data, "application/pdf")).run(timeout=30)
     order = app.session_state["scan_page_order"]
 
@@ -78,13 +78,14 @@ def test_raster_export_follows_preview_until_pages_are_explicitly_selected():
     _select(app, order[1])
     assert app.text[-1].value == "exports.pdf · Sayfa 2"
 
-    app.multiselect(key="scan_raster_pages").set_value([order[2], order[0]]).run(timeout=30)
+    app.pills(key="scan_raster_pages").set_value([order[2], order[0]]).run(timeout=30)
     _select(app, order[2])
     assert app.text[-1].value == "exports.pdf · Sayfa 1 → exports.pdf · Sayfa 3"
-    download = next(button for button in app.get("download_button") if button.key == "scan_raster_download")
+    assert _prepare(app, "jpg").included == [order[0], order[2]]
+    download = next(button for button in app.get("download_button") if button.key == "scan_download")
     assert download.proto.url.endswith(".zip")
 
-    app.multiselect(key="scan_raster_pages").set_value([]).run(timeout=30)
+    app.pills(key="scan_raster_pages").set_value([]).run(timeout=30)
     assert not app.exception
     assert app.text[-1].value == "exports.pdf · Sayfa 3"
 

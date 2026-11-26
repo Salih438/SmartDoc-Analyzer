@@ -135,7 +135,7 @@ TEXT = {
     "scan_removed": "Çıkarılan sayfalar ({count})",
     "scan_restore": "Geri ekle · {filename}",
     "scan_all_removed": "Yeni fotoğraf yükle veya çıkarılan bir sayfayı geri ekle.",
-    "scan_over_limit": "{count} sayfa sınırı nedeniyle PDF’e alınmıyor · {names}",
+    "scan_over_limit": "{count} sayfa sınırı nedeniyle bekliyor · {names}",
     "scan_pick_readable": "Bu dosya önizlenemiyor. Geçerli bir sayfa seç veya fotoğrafı yeniden yükle.",
     "scan_needs_review": "**{filename}** için güvenilir belge sınırı bulunamadı. Köşeleri düzelt, tüm fotoğrafı kullan veya sayfayı PDF’den çıkar.",
     "corner_edit": "Köşeleri düzelt",

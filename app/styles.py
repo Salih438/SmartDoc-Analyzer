@@ -35,6 +35,16 @@ _CSS = """
   border-radius: .3rem;
 }
 .st-key-scan_preview [data-testid="stImageCaption"] { color: #374151; }
+.st-key-scan_preview_zoom { max-height: 75vh; overflow: auto; background: #f0efeb; }
+.st-key-scan_preview_zoom [data-testid="stImage"] { width: 100%; overflow: auto; }
+.st-key-scan_preview_zoom [data-testid="stImageContainer"] { min-width: 1100px; }
+.st-key-scan_preview_zoom img { width: 100% !important; max-width: none !important; }
+.st-key-page_drawer [data-testid="stExpanderDetails"] { max-height: 78vh; overflow-y: auto; }
+.st-key-scan_export { min-width: 0; }
+.st-key-scan_export [data-testid="stText"] * { white-space: normal; overflow-wrap: anywhere; }
+.st-key-scan_layout :focus-visible, .st-key-scan_export :focus-visible, .st-key-add_more :focus-visible {
+  outline: 3px solid #4f46e5; outline-offset: 2px;
+}
 .st-key-scan_pages button, .st-key-scan_workspace button, .st-key-scan_upload button {
   min-height: 44px;
 }
@@ -42,6 +52,12 @@ _CSS = """
   [data-testid="stMainBlockContainer"] { padding: 2.5rem 1rem 1.5rem; }
   .st-key-scan_upload [data-testid="stFileUploaderDropzone"] { min-height: 6rem; }
   .st-key-scan_preview img { max-height: 62vh; }
+  .st-key-scan_layout > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] { flex-direction: column; }
+  .st-key-scan_layout > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    flex: 0 0 auto; width: 100%; min-width: 100%;
+  }
+  .st-key-scan_pages [data-testid="stExpanderDetails"] { max-height: 47vh; overflow-y: auto; }
+  .st-key-scan_export button { min-height: 44px; }
 }
 </style>
 """

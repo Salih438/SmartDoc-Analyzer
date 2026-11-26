@@ -21,7 +21,7 @@ def render_comparisons(st, gray: np.ndarray) -> None:
 
     st.subheader(t("filter_comparison"))
     # Same-source filtering is used only for output/timing; no clean reference exists.
-    filters = compare_filters(gray, gray, ksize=5)
+    filters = compare_filters(None, gray, ksize=5)
     cols = st.columns(3)
     for column, (name, result) in zip(cols, filters.items()):
         with column:

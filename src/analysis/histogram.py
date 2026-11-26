@@ -107,12 +107,12 @@ def plot_histogram(
     else:
         fig = ax.get_figure()
 
-    ax.fill_between(bins, hist, alpha=0.6, color="#4a90d9", label="Piksel Yogunlugu")
+    ax.fill_between(bins, hist, alpha=0.6, color="#4f46e5", label="Piksel yoğunluğu")
     ax.plot(bins, hist, color="#2c5f8a", linewidth=0.8)
     ax.set_xlim(0, 255)
-    ax.set_xlabel("Piksel Degeri (0-255)", fontsize=9)
-    ax.set_ylabel("Piksel Sayisi", fontsize=9)
-    ax.set_title("Gri Tonlama Histogrami", fontsize=10, fontweight="bold")
+    ax.set_xlabel("Piksel değeri (0–255)", fontsize=10)
+    ax.set_ylabel("Piksel sayısı", fontsize=10)
+    ax.set_title("Gri ton histogramı", fontsize=12, fontweight="bold")
     ax.grid(True, linestyle="--", alpha=0.4)
     ax.legend(fontsize=8)
 

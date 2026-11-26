@@ -15,7 +15,8 @@ from app.i18n import t
 _EDITOR = st.components.v2.component(
     "smartdoc_corner_editor",
     html="""
-    <canvas role="img" hidden></canvas>
+    <canvas tabindex="0" role="group" aria-describedby="corner-keys" hidden></canvas>
+    <small id="corner-keys">Klavyeyle düzenlemek için 1–4 ile köşeyi seçin, ok tuşlarıyla taşıyın. Shift daha büyük adım atar.</small>
     <div class="corner-actions">
       <button type="button" data-action="clear"></button>
       <button type="button" data-action="automatic"></button>
@@ -41,6 +42,7 @@ _EDITOR = st.components.v2.component(
       color: var(--st-background-color); background: var(--st-primary-color);
     }
     button:disabled { opacity: .55; cursor: default; }
+    :focus-visible { outline: 3px solid var(--st-primary-color); outline-offset: 2px; }
     """,
     js="""
     const editors = new WeakMap();
@@ -99,8 +101,8 @@ _EDITOR = st.components.v2.component(
         }
         view.forEach(([x, y], index) => {
           ctx.beginPath();
-          ctx.arc(x, y, 11 * unit, 0, 2 * Math.PI);
-          ctx.fillStyle = "#312e81";
+          ctx.arc(x, y, 14 * unit, 0, 2 * Math.PI);
+          ctx.fillStyle = canvas.matches(":focus-visible") && index === editor.active ? "#4f46e5" : "#312e81";
           ctx.fill();
           ctx.strokeStyle = "#ffffff";
           ctx.lineWidth = 2 * unit;
@@ -113,6 +115,27 @@ _EDITOR = st.components.v2.component(
         });
       }
       canvas.setAttribute("aria-label", data.label);
+      canvas.onfocus = canvas.onblur = paint;
+      canvas.onkeydown = event => {
+        if (/^[1-4]$/.test(event.key)) {
+          const index = Number(event.key) - 1;
+          if (index > editor.points.length) return;
+          if (index === editor.points.length) {
+            const [x, y] = [[.15,.15],[.85,.15],[.85,.85],[.15,.85]][index];
+            editor.points.push([x * sourceW, y * sourceH]);
+          }
+          editor.active = index;
+        } else {
+          const offset = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]}[event.key];
+          if (!offset || !editor.points[editor.active]) return;
+          const [x, y] = editor.points[editor.active];
+          const step = event.shiftKey ? 10 : 1;
+          editor.points[editor.active] = [Math.max(0, Math.min(sourceW, x + offset[0]*step)),
+                                          Math.max(0, Math.min(sourceH, y + offset[1]*step))];
+        }
+        event.preventDefault();
+        paint();
+      };
       for (const [name, button] of Object.entries(controls)) button.textContent = data.labels[name];
       controls.automatic.hidden = !data.hasAutomatic;
       controls.clear.onclick = () => { editor.points = []; paint(); };
@@ -123,15 +146,17 @@ _EDITOR = st.components.v2.component(
         if (editor.pointer !== null || event.button !== 0) return;
         const bounds = canvas.getBoundingClientRect();
         const point = pointAt(event, bounds);
-        let index = editor.points.findIndex(([x, y]) =>
-          Math.hypot((x - point[0]) * bounds.width / sourceW, (y - point[1]) * bounds.height / sourceH) <= 24
-        );
+        const distances = editor.points.map(([x, y]) =>
+          Math.hypot((x - point[0]) * bounds.width / sourceW, (y - point[1]) * bounds.height / sourceH));
+        const nearest = Math.min(...distances);
+        let index = nearest <= 24 ? distances.indexOf(nearest) : -1;
         if (index < 0) {
           if (editor.points.length === 4) return;
           index = editor.points.push(point) - 1;
         }
         editor.pointer = event.pointerId;
         editor.index = index;
+        editor.active = index;
         canvas.setPointerCapture(event.pointerId);
         paint();
       };

@@ -53,9 +53,45 @@ def test_real_eval_csv_has_same_columns_regardless_of_annotation_order(
         reader = csv.DictReader(handle)
         assert reader.fieldnames == [
             "Dosya", "Durum", "KoseHata_px", "KoseHata_oran", "IoU", "CER", "WER",
+            "Senaryo", "Belge_var", "Tespit", "Yanlis_kabul", "Aciklama",
         ]
         rows = {Path(row["Dosya"]).stem: row for row in reader}
     assert float(rows[annotated]["KoseHata_oran"]) < 0.01
     unannotated = "b" if annotated == "a" else "a"
     assert rows[unannotated]["Durum"] == "ground_truth_yok"
     assert rows[unannotated]["KoseHata_oran"] == ""
+
+
+def test_real_eval_reports_no_document_and_manual_geometry_separately(tmp_path: Path) -> None:
+    directory = tmp_path / "input"
+    output = tmp_path / "output"
+    image = np.full((500, 400, 3), 240, dtype=np.uint8)
+    corners = [[50, 60], [340, 60], [340, 440], [50, 440]]
+    save_image(directory / "missed.png", image)
+    (directory / "missed.corners.json").write_text(
+        json.dumps({"corners": corners, "scenario": "shadow"}), encoding="utf-8",
+    )
+    (directory / "missed.manual.corners.json").write_text(
+        json.dumps({"corners": corners}), encoding="utf-8",
+    )
+    sign, _ = make_scene(np.full((440, 340, 3), 245, dtype=np.uint8), "frontal_easy", seed=71)
+    save_image(directory / "non_document_sign.png", sign)
+    (directory / "non_document_sign.corners.json").write_text(
+        json.dumps({"has_document": False, "scenario": "no_document"}), encoding="utf-8",
+    )
+
+    run_real_eval.run(directory, output)
+
+    with (output / "real_eval.csv").open(encoding="utf-8", newline="") as handle:
+        missed, negative = csv.DictReader(handle)
+    assert missed["Tespit"] == "not_found"
+    assert missed["IoU"] == "0.000000"
+    assert missed["KoseHata_px"] == ""
+    assert negative["Tespit"] == "ok"
+    assert negative["Yanlis_kabul"] == "1"
+    with (output / "real_eval_manual.csv").open(encoding="utf-8", newline="") as handle:
+        manual, = csv.DictReader(handle)
+    assert manual["Durum"] == "manual_ok"
+    assert manual["Senaryo"] == "shadow"
+    assert manual["KoseHata_px"] == "0.000"
+    assert manual["IoU"] == "1.000000"

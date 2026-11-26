@@ -1,31 +1,77 @@
 # SmartDoc Analyzer
 
-Belge görüntülerini klasik OpenCV + NumPy yöntemleriyle analiz eden; sınır tespiti, perspektif düzeltme, ön işleme ve isteğe bağlı Tesseract OCR sağlayan proje. Hough uygulanmıyor.
+SmartDoc Analyzer, telefonla çekilen belge fotoğraflarını düzeltir ve mevcut PDF sayfalarıyla birleştirir. Seçtiğin sayfaları tek PDF, PNG veya JPG olarak alabilirsin. Belge sınırı ve perspektif düzeltmesi OpenCV ile hesaplanır.
 
 ## Kurulum ve çalıştırma
 
+Windows çalışma kopyası Python 3.14.3 ve `uv` ile doğrulandı. İlk kurulumda proje kökünde şu iki komutu çalıştır.
+
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+uv venv --python 3.14 .venv
+uv pip install --python .\.venv\Scripts\python.exe -r requirements.txt
+```
+
+Standart Python kurulumunda aynı ortamı `python -m venv .venv` ve `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` ile oluşturabilirsin. Ortam zaten hazırsa doğrudan uygulamayı başlat.
+
+```powershell
 .\.venv\Scripts\python.exe -m streamlit run app/main.py
 ```
 
+Test komutu `.\.venv\Scripts\python.exe -m pytest -q -rs`.
+
 **Tara** ekranına bir arada PDF, PNG, JPG ve JPEG yükleyebilirsin. Çalışma listesi bir seferde en fazla **8 sayfa** gösterir. Fotoğraf bir sayfa yer tutar, PDF’in her sayfası ayrı yer tutar. Streamlit’in varsayılan dosya boyutu sınırı **dosya başına 200 MB**. Sayfa sınırında bekleyen dosya adları ve PDF sayfa aralıkları gösterilir. Parola korumalı veya okunamayan PDF’ler dosya adıyla bildirilir.
 
-Sayfaları birlikte önizleyebilir, sıralayabilir, çıkarabilir ve kapasite olduğunda geri ekleyebilirsin. **Gelişmiş analiz** ekranda seçili sayfayı açar. Bir fotoğrafta belge sınırı bulunamazsa tüm fotoğrafı kullanmayı onayla veya sayfayı çıkar. İndirme alanı çıktı biçimini, dahil olan sayfa sayısını ve sırasını gösterir.
+**Dosya ekle** alanına dosyaları tek seçimde veya art arda ekle. **Sayfalar** listesinden önizle, sırala, çıkar veya geri ekle. Liste doluyken geri eklediğin sayfaya yer açmak için son sıradaki sayfa beklemeye geçer. Telefonda sayfa listesi açılıp kapanır. Aynı adlı dosyalar numarayla ayrılır. Okunamayan girdinin yanında hata nedeni görünür.
+
+Fotoğrafın önizlemesinde **Köşeleri düzelt** seçeneğini aç. İşaretli bir dörtgen varsa numaralı köşeleri sürükle. Boş görüntüde sol üstten başlayıp belge çevresinde ilerleyerek dört nokta seç. **Uygula** ile düzeltmeyi kaydet, **Vazgeç** ile taslağı kapat veya bir otomatik aday varsa **Otomatik köşelere dön**. **90° döndür** düğmesi çıktı yönünü değiştirir. Ayarlar oturumda fotoğrafın sayfa kimliğiyle saklanır.
+
+**Karşılaştır** kaynak ve taramayı yan yana gösterir. **Işık ve kontrast** altında gölge azaltmayı açıp kapatabilir, kontrastı %60–160 arasında değiştirebilirsin. **Orijinale dön** kırpılmamış, döndürülmemiş kaynak fotoğrafı getirir. **Geri al** o fotoğraftaki son düzenlemeyi geri alır. **Toplu düzenle** ile fotoğrafları ve ortak modu seçip **Seçili sayfalara uygula** düğmesine bas. Her fotoğraf kendi köşelerini ve yönünü korur.
+
+**Dışa aktar** alanında biçimi seç. Boş sayfa seçimi önizlediğin sayfayı kullanır. Belirli sayfaları işaretleyebilir veya **Listedeki tüm sayfalar** seçeneğini açabilirsin. Çıktı sırasını kontrol edip **Çıktıyı hazırla** düğmesine bas. Hazırlanan dosyanın altında gerçek sayfa sırası ve atlananların nedenleri görünür. Sıra, seçim veya düzenleme değişince yeni dosyayı tekrar hazırla.
 
 | Çıktı | Davranış |
 |---|---|
 | PDF | Fotoğraflar seçilen tarama moduyla A4 sayfalara yerleşir. Kaynak PDF sayfaları özgün boyutunu, yönünü ve mevcut seçilebilir metnini korur. A4 yönü fotoğraflara uygulanır. |
-| PNG veya JPG | **PNG veya JPG olarak dışa aktar** alanında biçimi seç. Sayfa alanını boş bırakırsan önizlenen sayfa iner. Listeden seçim yaptığında çıktı seçtiğin sayfaları içerir. Birden çok sayfa, çalışma listesindeki sırayı belirten dosya adlarıyla tek ZIP içinde iner. Fotoğraf dönüşümleri kaynak görüntüyü kullanır. |
+| PNG veya JPG | Tek sayfa doğrudan görüntü olarak iner. Birden çok sayfa çalışma sırasına göre `01_`, `02_` önekleriyle ZIP içine konur. Hazır taramada köşeler, yön, mod ve ışık ayarları uygulanır. Tarama onaylanmamışsa kaynak fotoğraf kullanılır ve bu seçim indirmeden önce bildirilir. Düzenlenmiş sayfayı da özgün haliyle çevirmek için **Kaynak fotoğraf** seç. |
 
 PDF sayfaları `pypdfium2` ile açılır ve birleştirilir. Önizleme yalnızca seçili PDF sayfasını görüntüye dönüştürür ve uzun kenarı 1200 pikselle sınırlar. PNG/JPG dışa aktarımı seçili PDF sayfalarını 144 DPI’a kadar işler ve uzun kenarı 3000 pikselle sınırlar.
+
+**Gelişmiş analiz** seçili sayfayı açar. Ortalama parlaklık, gri düzey standart sapması ve histogramı fotoğrafın orijinalinden veya düzenlenmiş taramasından okuyabilirsin. PDF için ölçüm önizleme piksellerinden hesaplanır. Karma PDF içinde kaynak sayfaların metni seçilebilir kalır. Fotoğraf sayfaları görüntü olarak kaydedilir.
 
 Web’deki fotoğraf taraması ve `python scripts/run_scan.py <dosya-veya-klasör> --pdf tarama.pdf` aynı görüntü okuyucusunu kullanır. CLI PNG, JPG ve JPEG girdileri alır. JPEG’in EXIF yönü bir kez uygulanır. Gri PNG’ler üç kanala çevrilir, 16 bit PNG değerleri 257’ye bölünüp en yakın 8 bit değerine yuvarlanır ve saydam PNG’ler beyaz zeminle birleştirilir. CLI, klasör taramasında PDF’e alınamayan dosyaları adlarıyla bildirir ve işlenebilen sayfaları kaydeder.
 
 OCR sekmesi Tesseract sistem uygulaması ve uygun dil verileri gerektirir. `tur`, `eng` ve `osd` dosyaları kurulu olmalıdır; OCR bağımlılığı eksikse sekme Türkçe bilgilendirme verir ve diğer sekmeler çalışmaya devam eder. Tesseract Python paketi `requirements.txt` içindedir, ancak Tesseract ikilisi ayrıca kurulmalıdır.
 
-OCR sentetik deneyi `python scripts/run_ocr_experiments.py`, elle etiketli fotoğraf değerlendirmesi `python scripts/run_real_eval.py` ile yapılır. Gerçek fotoğraflar `data/test/<ad>.jpg`, köşeler `data/test/<ad>.corners.json` (`{"corners": [[x,y], ...]}`; TL, TR, BR, BL) ve isteğe bağlı metin `data/test/<ad>.txt` olarak sağlanır. Sonuçlar `results/ocr_experiments.csv` ve `results/real_eval.csv` dosyalarına yazılır.
+## Yayın öncesi doğrulama
+
+Chromium kabul testinde iki PDF, üç sentetik fotoğraf ve bir bozuk PNG yüklendi. Belge adayı bulunmayan fotoğraf elle düzeltildi, 90° döndürüldü ve iki fotoğrafa gri mod uygulandı. Bozuk sayfa çıkarılınca bekleyen son PDF sayfası listeye girdi. İndirilen sekiz sayfalık PDF yeniden açıldığında üç fotoğrafın pikselleri beklenen taramayla eşleşti. Beş kaynak sayfanın boyutları, yönleri ve metinleri korundu. Üç JPG içeren ZIP'in dosya adları ve içerikleri de çalışma sırasıyla eşleşti. Mobil kontroller 360 ve 390 px Chromium emülasyonunda yapıldı.
+
+Üç sabit sentetik girdide (`01-otomatik.png`, `01-Sunum.png`, `02-Kalite.png`) ilk yükleme, üçüncü sayfaya geçiş ve gri moda geçiş Streamlit AppTest ile ölçüldü. Süreler tek yerel koşunun sunucu tarafı süreleridir.
+
+| İşlem | Önce | Sonra |
+|---|---:|---:|
+| İlk yükleme | 787 ms | 178 ms |
+| Üçüncü sayfaya geçiş | 154 ms | 151 ms |
+| Tarama modunu değiştirme | 338 ms, üç sayfa yeniden işlendi | 65 ms, bir sayfa yeniden işlendi |
+| Üç sayfalı PDF | İlk yükleme içinde 455 ms kodlama | Hazırlama düğmesinden dosyaya 629 ms, bunun 451 ms'si kodlama |
+
+Hazırlama, eski indirmeyi geçersiz kılma, toplu düzenleme, geri alma ve sayfa sınırında geri ekleme için regresyonlar `tests/test_release_workspace.py` içindedir.
+
+## Gerçek telefon fotoğraflarıyla değerlendirme
+
+Kendi çektiğin PNG, JPG veya JPEG fotoğrafları `data/test/` altına koy. Yakın kadraj, gölge, eğik çekim ve karmaşık arka plan için ayrı örnekler kullan. Örneğin `golge.jpg` için referans dörtgeni `golge.corners.json` dosyasına yaz.
+
+```json
+{"scenario":"shadow","has_document":true,"corners":[[120,90],[970,140],[895,1280],[150,1200]]}
+```
+
+Koordinatlar EXIF yönü uygulanmış kaynak fotoğrafta, sol üstten başlayan saat yönündeki piksel konumlarıdır. Örnek koordinatları kendi fotoğrafına göre etiketle. Belgesiz bir `zemin.jpg` için `zemin.corners.json` içinde `{"scenario":"no_document","has_document":false}` kullan. Elle yapılan düzeltmeyi karşılaştırmak için uygulamadaki **Manuel köşeleri JSON indir** düğmesiyle kaydedilen `golge.manual.corners.json` dosyasını fotoğrafın yanına koy. Referans köşe etiketini bağımsız hazırla. OCR değerlendirmesi için isteğe bağlı `golge.txt` ekle.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/run_real_eval.py
+```
+
+`results/real_eval.csv` otomatik tespiti, `results/real_eval_manual.csv` elle girilen köşeleri raporlar. Köşe etiketi olan karelerde IoU ve ortalama köşe hatası hesaplanır. Aday bulunmadığında IoU sıfır ve köşe hatası boştur. `Yanlis_kabul`, belgesiz karelerde otomatik tespit `ok` verdiğinde 1 olur. Çıktı yerini değiştirmek için `--data-dir` ve `--out-dir` kullanılabilir. OCR’ın sentetik deneyi için `python scripts/run_ocr_experiments.py` çalıştırılabilir.
 
 ## Modüller
 

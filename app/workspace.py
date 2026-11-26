@@ -6,6 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from app.i18n import t
+from src.scan import ScanMode
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,10 @@ class PageEntry:
 class PhotoAdjustment:
     corners: tuple[tuple[float, float], ...] | None = None
     turns: int = 0
+    mode: ScanMode = "color"
+    shadow: bool = True
+    contrast: int = 100
+    full_frame: bool = False
 
 
 def resolve_page(page_id: str, sources: dict[str, UploadSource]) -> PageEntry | None:
