@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from app.i18n import t
 from src.scan import ScanMode
@@ -18,6 +18,8 @@ class UploadSource:
     page_count: int = 1
     is_pdf: bool = False
     issue: str | None = None
+    segment: int | None = None
+    segment_corners: tuple[tuple[float, float], ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -33,7 +35,10 @@ class PageEntry:
 
     @property
     def content_key(self) -> str:
-        return f"{self.source.digest}_{self.index}"
+        key = f"{self.source.digest}_{self.index}"
+        if self.source.segment_corners is not None:
+            return f"{key}_{self.source.segment_corners}"
+        return key
 
 
 @dataclass(frozen=True)
@@ -44,6 +49,22 @@ class PhotoAdjustment:
     shadow: bool = True
     contrast: int = 100
     full_frame: bool = False
+
+
+def split_source_id(parent_id: str, segment: int) -> str:
+    return f"{parent_id}~{segment}"
+
+
+def add_split_sources(sources, splits):
+    """Expose selected regions as pages using the original photo bytes."""
+    expanded = {}
+    for key, source in sources.items():
+        expanded[key] = source
+        for segment, corners in enumerate(splits.get(key, ()), 1):
+            expanded[split_source_id(key, segment)] = replace(
+                source, label=f"{source.label} · Belge {segment}", segment=segment, segment_corners=corners,
+            )
+    return expanded
 
 
 def resolve_page(page_id: str, sources: dict[str, UploadSource]) -> PageEntry | None:

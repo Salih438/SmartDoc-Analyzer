@@ -9,8 +9,16 @@ import streamlit as st
 
 from app.i18n import t
 from app.workspace import PageEntry
-from src.export.pdf import images_to_pdf
+from src.export.pdf import images_to_pdf, photo_canvas
 from src.export.pdf_pages import PdfInputError, PdfPageReference, merge_pdf_pages
+from src.ocr.engine import searchable_pdf_page
+
+
+PDF_PRESETS = {
+    "Yüksek kalite": (300, 95),
+    "Dengeli": (210, 84),
+    "Küçük dosya": (150, 72),
+}
 
 
 @dataclass
@@ -24,7 +32,9 @@ class PreparedOutput:
 
 
 def prepare_output(entries, picked, extension, orientation, photo_source,
-                   get_scan, get_raster, page_stem, issues):
+                   get_scan, get_raster, page_stem, issues, *,
+                   pdf_settings: tuple[int, int] = (300, 95), ocr_language: str | None = None):
+    dpi, jpeg_quality = pdf_settings
     native_or_images = []
     rasters = []
     included = []
@@ -47,7 +57,13 @@ def prepare_output(entries, picked, extension, orientation, photo_source,
                 if scan is not None:
                     pixels_key = page.scan_key
             if extension == "pdf":
-                native_or_images.append(PdfPageReference(entry.source.data, entry.index) if entry.source.is_pdf else scan)
+                if entry.source.is_pdf:
+                    native_or_images.append(PdfPageReference(entry.source.data, entry.index))
+                elif ocr_language:
+                    data = searchable_pdf_page(photo_canvas(scan, dpi, orientation), dpi, ocr_language)
+                    native_or_images.append(PdfPageReference(data, 0))
+                else:
+                    native_or_images.append(scan)
             else:
                 rasters.append(get_raster(entry, pixels_key, extension, scan))
                 if photo_source == "scan" and not entry.source.is_pdf and scan is None:
@@ -55,19 +71,19 @@ def prepare_output(entries, picked, extension, orientation, photo_source,
             included.append(page_id)
         except PdfInputError as exc:
             omitted.append(f"{entry.label} — {t(exc.reason)}")
-        except (ValueError, OSError, cv2.error) as exc:
+        except (ValueError, OSError, RuntimeError, cv2.error) as exc:
             omitted.append(f"{entry.label} — {exc}")
     data = None
     mime = "application/pdf"
     filename = "tarama.pdf"
     if included and extension == "pdf":
-        if any(entries[key].source.is_pdf for key in included):
-            data, failed = merge_pdf_pages(native_or_images, orientation)
+        if any(isinstance(page, PdfPageReference) for page in native_or_images):
+            data, failed = merge_pdf_pages(native_or_images, orientation, dpi=dpi, jpeg_quality=jpeg_quality)
             omitted.extend(f"{entries[included[i]].label} — PDF sayfası aktarılamadı." for i in failed)
             included = [key for i, key in enumerate(included) if i not in failed]
         else:
             buffer = BytesIO()
-            images_to_pdf(native_or_images, buffer, a4_orientation=orientation)
+            images_to_pdf(native_or_images, buffer, a4_orientation=orientation, dpi=dpi, jpeg_quality=jpeg_quality)
             data = buffer.getvalue()
         if len(included) == 1:
             filename = f"{page_stem(entries[included[0]])}_tarama.pdf"
@@ -110,10 +126,17 @@ def render_export(entries: dict[str, PageEntry], selected, adjustments, consente
             st.caption(f"Önizlenen sayfa kullanılacak · {entries[selected].label}")
     picked = [key for key in entries if use_all or key in (chosen or [selected])]
     orientation, photo_source = "auto", "scan"
+    pdf_settings = (300, 95)
+    ocr_language = None
     if any(not entries[key].source.is_pdf for key in picked):
         if extension == "pdf":
             orientation = st.selectbox(t("scan_photo_orientation"), ("auto", "portrait", "landscape"),
                                        format_func=lambda value: t(f"orientation_{value}"), key="scan_a4_orientation")
+            preset = st.selectbox("PDF kalitesi", tuple(PDF_PRESETS), key="scan_pdf_quality")
+            pdf_settings = PDF_PRESETS[preset]
+            if st.checkbox("Fotoğraf sayfalarına aranabilir metin ekle", key="scan_searchable_pdf"):
+                ocr_language = st.selectbox("OCR dili", ("tur+eng", "tur", "eng"), key="scan_pdf_ocr_language")
+                st.caption("Tesseract ve seçilen dil verisi gerekir. OCR çıktısında kalite seçimi çözünürlüğü ayarlar.")
         else:
             photo_source = st.selectbox(t("scan_raster_photo_input"), ("scan", "source"),
                                         format_func=lambda value: t(f"scan_raster_photo_{value}"),
@@ -132,7 +155,7 @@ def render_export(entries: dict[str, PageEntry], selected, adjustments, consente
         if key in issues:
             st.warning(f"{entries[key].label} — {issues[key]}")
 
-    signature = (extension, orientation, photo_source, use_all, tuple(chosen), tuple(picked),
+    signature = (extension, orientation, photo_source, pdf_settings, ocr_language, use_all, tuple(chosen), tuple(picked),
                  tuple((key, entry.label, adjustments.get(key), key in consented) for key, entry in entries.items()))
     state = st.session_state
     if state.get("export_signature") != signature:
@@ -143,7 +166,8 @@ def render_export(entries: dict[str, PageEntry], selected, adjustments, consente
         with st.spinner(f"{label} hazırlanıyor…"):
             try:
                 state["prepared_output"] = prepare_output(entries, picked, extension, orientation, photo_source,
-                                                         get_scan, get_raster, page_stem, issues)
+                                                         get_scan, get_raster, page_stem, issues,
+                                                         pdf_settings=pdf_settings, ocr_language=ocr_language)
             except (ValueError, TypeError, OSError, cv2.error):
                 st.error(t("scan_pdf_error") if extension == "pdf" else t("scan_raster_error"))
     output = state.get("prepared_output")
@@ -157,6 +181,7 @@ def render_export(entries: dict[str, PageEntry], selected, adjustments, consente
         st.info("İndirmeye hazır sayfa yok.")
         return
     st.caption(f"Hazırlanan dosya · {output.filename} · {len(output.included)} sayfa")
+    st.caption(f"Dosya boyutu · {len(output.data) / 1024:,.0f} KB")
     st.text(" → ".join(entries[key].label for key in output.included))
     st.download_button(f"{output.filename} indir", data=output.data, file_name=output.filename,
                        mime=output.mime, width="stretch", key="scan_download", on_click="ignore")

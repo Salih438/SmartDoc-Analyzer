@@ -36,6 +36,15 @@ Fotoğrafın önizlemesinde **Köşeleri düzelt** seçeneğini aç. İşaretli 
 
 PDF sayfaları `pypdfium2` ile açılır ve birleştirilir. Önizleme yalnızca seçili PDF sayfasını görüntüye dönüştürür ve uzun kenarı 1200 pikselle sınırlar. PNG/JPG dışa aktarımı seçili PDF sayfalarını 144 DPI’a kadar işler ve uzun kenarı 3000 pikselle sınırlar.
 
+### Belge araçları
+
+- **Çekim kalitesi** karanlık, düşük ayrıntı, olası yansıma veya kadraja yakın köşe için kontrol önerir. Uyarılar taramayı engellemez.
+- **Fotoğrafta ayrı belgeleri bul** ile birbirine değmeyen fiş veya kâğıt sınırlarını önizle. Seçilen bölgeler ayrı tarama sayfaları olur. Kaynak fotoğraf, çıkarılan sayfalar bölümünden geri getirilebilir.
+- **Benzer sayfaları bul** sayfa çiftlerini yan yana gösterir. Kullanıcı istediği sayfayı listeden çıkarabilir.
+- **Sayfadaki tabloyu oku** seçili fotoğraf veya PDF sayfasındaki en büyük çizgili tabloyu okur. Hücreleri kontrol edip düzenledikten sonra XLSX veya CSV indir. Tesseract ve seçilen dil verisi gerekir.
+- **PDF kalitesi** fotoğraflarda 300, 210 veya 150 DPI seçenekleri sunar. Hazırlanan çıktının boyutu indirme alanında görünür. **Fotoğraf sayfalarına aranabilir metin ekle** seçeneği OCR katmanı oluşturur. Mevcut PDF sayfaları özgün boyutu, yönü ve metniyle aktarılır.
+- **Çalışma taslağı** sayfa sırasını, ayrılan belge sınırlarını ve fotoğraf düzenlemelerini JSON olarak kaydeder. Devam etmek için aynı özgün dosyaları yeniden yükle, taslağı seç ve **Taslağı aç** düğmesine bas. Taslak fotoğraf veya PDF baytlarını içermez.
+
 **Gelişmiş analiz** seçili sayfayı açar. Ortalama parlaklık, gri düzey standart sapması ve histogramı fotoğrafın orijinalinden veya düzenlenmiş taramasından okuyabilirsin. PDF için ölçüm önizleme piksellerinden hesaplanır. Karma PDF içinde kaynak sayfaların metni seçilebilir kalır. Fotoğraf sayfaları görüntü olarak kaydedilir.
 
 Web’deki fotoğraf taraması ve `python scripts/run_scan.py <dosya-veya-klasör> --pdf tarama.pdf` aynı görüntü okuyucusunu kullanır. CLI PNG, JPG ve JPEG girdileri alır. JPEG’in EXIF yönü bir kez uygulanır. Gri PNG’ler üç kanala çevrilir, 16 bit PNG değerleri 257’ye bölünüp en yakın 8 bit değerine yuvarlanır ve saydam PNG’ler beyaz zeminle birleştirilir. CLI, klasör taramasında PDF’e alınamayan dosyaları adlarıyla bildirir ve işlenebilen sayfaları kaydeder.

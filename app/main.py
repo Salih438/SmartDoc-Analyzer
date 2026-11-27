@@ -24,10 +24,12 @@ if str(ROOT) not in sys.path:
 from app.components.comparison_view import render_comparisons
 from app.components.corner_editor import corner_editor
 from app.components.image_viewer import display_image
+from app.document_tools import capture_warnings, render_document_tools, render_draft
+from app.draft import WorkspaceDraft
 from app.i18n import t
 from app.output import render_export
 from app.styles import inject_styles
-from app.workspace import PageEntry, PhotoAdjustment, UploadSource, queue_pages, resolve_page
+from app.workspace import PageEntry, PhotoAdjustment, UploadSource, add_split_sources, queue_pages, resolve_page
 from src.analysis.histogram import plot_histogram
 from src.analysis.image_info import (
     ImageDecodeError, SCAN_IMAGE_EXTENSIONS, get_image_info, load_image_from_bytes,
@@ -309,6 +311,8 @@ def _source_preview(entry: PageEntry) -> np.ndarray:
 
 def _page_stem(entry: PageEntry) -> str:
     stem = _safe_download_stem(entry.source.filename)
+    if entry.source.segment is not None:
+        return f"{stem}_belge-{entry.source.segment:02d}"
     return f"{stem}_sayfa-{entry.index + 1:02d}" if entry.source.is_pdf else stem
 
 
@@ -549,23 +553,25 @@ def _process_scan_page(
         page.issue = t(f"upload_{exc.reason}")
         return page
 
-    try:
-        page.result = _cached_pipeline(page.image, entry.content_key, config_json, retain_intermediates=False)
-    except (TypeError, ValueError, cv2.error):
-        if adjustment.corners is None and not (allow_unrectified or adjustment.full_frame):
-            page.issue = t("scan_page_error")
-            return page
+    corners = adjustment.corners or entry.source.segment_corners
+    if entry.source.segment_corners is None:
+        try:
+            page.result = _cached_pipeline(page.image, entry.content_key, config_json, retain_intermediates=False)
+        except (TypeError, ValueError, cv2.error):
+            if corners is None and not (allow_unrectified or adjustment.full_frame):
+                page.issue = t("scan_page_error")
+                return page
     try:
         rectified = page.result.rectified_image if page.result is not None else None
         if adjustment.full_frame:
             rectified = None
         kind = "automatic" if rectified is not None else "full"
-        if adjustment.corners is not None:
-            rectified = _cached_manual_warp(page.image, entry.content_key, adjustment.corners)
+        if corners is not None:
+            rectified = _cached_manual_warp(page.image, entry.content_key, corners)
             kind = "manual"
         if rectified is not None or allow_unrectified or adjustment.full_frame:
             source = rectified if rectified is not None else page.image
-            geometry_key = json.dumps((entry.content_key, kind, adjustment.corners), separators=(",", ":"))
+            geometry_key = json.dumps((entry.content_key, kind, corners), separators=(",", ":"))
             page.scan = _cached_scan(source, geometry_key, mode, rectified is not None,
                                      adjustment.turns, adjustment.shadow, adjustment.contrast)
             page.scan_key = json.dumps((geometry_key, mode, adjustment.turns, adjustment.shadow, adjustment.contrast))
@@ -673,10 +679,12 @@ def _render_corner_controls(
 ) -> bool:
     if st.session_state.get("scan_edit_page") == page_id:
         st.caption(t("corner_help"))
-        automatic = page.result.detection.corners if page.result is not None else None
+        automatic = page.entry.source.segment_corners
+        if automatic is None and page.result is not None and page.result.detection.corners is not None:
+            automatic = tuple(map(tuple, page.result.detection.corners.tolist()))
         corners = page.adjustment.corners
         if corners is None and automatic is not None:
-            corners = tuple(map(tuple, automatic.tolist()))
+            corners = automatic
         action = corner_editor(
             page.image, page.entry.content_key, list(corners or ()), automatic is not None,
             key=f"scan_corner_editor_{page_id}",
@@ -708,7 +716,7 @@ def _render_corner_controls(
             _save_adjustment(page_id, replace(page.adjustment, turns=(page.adjustment.turns + 1) % 4))
             st.rerun()
         if st.button("Orijinale dön", key="restore_original", wrap=True):
-            _save_adjustment(page_id, PhotoAdjustment(mode="original", full_frame=True))
+            _save_adjustment(page_id, PhotoAdjustment(mode="original", full_frame=page.entry.source.segment is None))
             st.rerun()
         if st.button("Geri al", key="undo_edit", disabled=page_id not in st.session_state["scan_undo"], wrap=True):
             adjustments[page_id] = st.session_state["scan_undo"].pop(page_id)
@@ -751,9 +759,10 @@ def _render_scan_preview(
 
     photo = page.image
     if view != "scan_final" or page.scan is None:
-        if page.adjustment.corners is not None:
+        corners = page.adjustment.corners or page.entry.source.segment_corners
+        if corners is not None:
             photo = photo.copy()
-            outline = np.rint(np.asarray(page.adjustment.corners)).astype(np.int32)
+            outline = np.rint(np.asarray(corners)).astype(np.int32)
             cv2.polylines(photo, [outline], True, (229, 70, 79), 3)
         elif page.result is not None:
             photo = _detection_overlay(page.image, page.result.detection)
@@ -797,6 +806,8 @@ def _cached_raster_export(
         image = render_pdf_page(source.data, _entry.index, max_edge=PDF_EXPORT_EDGE)
     else:
         image = _source_preview(_entry)
+        if source.segment_corners is not None:
+            image = _cached_manual_warp(image, content_key, source.segment_corners)
     return _encode_image(image, extension)
 
 
@@ -846,8 +857,18 @@ def _render_scan(entries, selected, excluded, removed, consented, overflow, sour
                                             label_visibility="collapsed", wrap=True) or "scan_final"
             _render_scan_preview(selected, page, view, adjustments)
             if not entry.source.is_pdf and page.image is not None and st.session_state.get("scan_edit_page") != selected:
+                corners = page.adjustment.corners or entry.source.segment_corners
+                if corners is None and page.result is not None and page.result.detection.corners is not None:
+                    corners = tuple(map(tuple, page.result.detection.corners.tolist()))
+                warnings = capture_warnings(page.image, entry.content_key, corners)
+                if warnings:
+                    with st.expander("Çekim kalitesi · kontrol edin"):
+                        for warning in warnings:
+                            st.write(warning)
                 _photo_settings(selected, page.adjustment)
             _batch_settings(entries, adjustments, issues)
+            render_document_tools(entries, selected, page, get_scan, _source_preview,
+                                  adjustments, excluded, consented)
         else:
             st.info(t("scan_all_removed"))
     if selected:
@@ -868,7 +889,12 @@ def _render_scan(entries, selected, excluded, removed, consented, overflow, sour
 
 
 def _render_workspace(uploads: list[UploadedFile], is_scan: bool) -> None:
-    sources = _load_sources(uploads)
+    originals = _load_sources(uploads)
+    splits = st.session_state.setdefault("document_splits", {})
+    for key in list(splits):
+        if key not in originals:
+            del splits[key]
+    sources = add_split_sources(originals, splits)
     invalid = [source for source in sources.values() if source.issue]
     for source in invalid:
         st.error(t("upload_error", filename=source.label, detail=t(source.issue)))
@@ -907,9 +933,11 @@ def _render_workspace(uploads: list[UploadedFile], is_scan: bool) -> None:
             st.session_state.pop(key, None)
     if is_scan:
         _render_scan(pages, selected, excluded, removed, consented, overflow, [f"{source.label} — {t(source.issue)}" for source in invalid], adjustments)
+        render_draft(originals, WorkspaceDraft(list(pages), selected, excluded, consented, adjustments, splits))
     else:
         # Keep export controls and the preview style through Streamlit's widget cleanup.
         for key in ("output_format", "export_all", "scan_a4_orientation", "scan_raster_photo_source",
+                    "scan_pdf_quality", "scan_searchable_pdf", "scan_pdf_ocr_language",
                     "scan_preview_type", "preview_zoom"):
             if key in st.session_state:
                 st.session_state[key] = st.session_state[key]

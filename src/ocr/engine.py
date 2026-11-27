@@ -10,6 +10,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+from PIL import Image
 
 
 @dataclass
@@ -93,14 +94,30 @@ def _ocr_image(img: np.ndarray) -> np.ndarray:
     return gray
 
 
-def run_ocr(img: np.ndarray, lang: str = "tur+eng", psm: int = 6) -> OcrResult:
-    """Run Tesseract on black text/white paper and return word boxes/confidence."""
+def _ocr_client(lang: str) -> Any:
     pytesseract = _pytesseract()
     installed = set(available_languages())
     requested = [language for language in lang.split("+") if language]
     missing = [language for language in requested if language not in installed]
     if missing:
         raise RuntimeError(f"Tesseract dil verisi eksik: {', '.join(missing)}")
+    return pytesseract
+
+
+def searchable_pdf_page(image: Image.Image, dpi: int, lang: str = "tur+eng") -> bytes:
+    """Render a visible page image with a searchable Tesseract text layer."""
+    pytesseract = _ocr_client(lang)
+    try:
+        return pytesseract.image_to_pdf_or_hocr(
+            image, extension="pdf", lang=lang, config=f"--dpi {dpi}", timeout=30,
+        )
+    except Exception as exc:
+        raise RuntimeError(f"Aranabilir PDF sayfası oluşturulamadı: {exc}") from exc
+
+
+def run_ocr(img: np.ndarray, lang: str = "tur+eng", psm: int = 6) -> OcrResult:
+    """Run Tesseract on black text/white paper and return word boxes/confidence."""
+    pytesseract = _ocr_client(lang)
     prepared = _ocr_image(img)
     started = time.perf_counter()
     try:

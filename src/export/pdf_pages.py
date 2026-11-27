@@ -74,12 +74,13 @@ def render_pdf_page(
 
 def merge_pdf_pages(
     pages: list[PdfPageReference | np.ndarray], orientation: A4Orientation = "auto",
+    *, dpi: int = 300, jpeg_quality: int = 95,
 ) -> tuple[bytes | None, tuple[int, ...]]:
     """Import source PDF pages and A4 photo pages, reporting unimportable positions."""
     photos = [page for page in pages if isinstance(page, np.ndarray)]
     if photos:
         photo_pdf = BytesIO()
-        images_to_pdf(photos, photo_pdf, a4_orientation=orientation)
+        images_to_pdf(photos, photo_pdf, a4_orientation=orientation, dpi=dpi, jpeg_quality=jpeg_quality)
         photo_data = photo_pdf.getvalue()
     else:
         photo_data = b""
