@@ -28,6 +28,30 @@ def _two_documents() -> np.ndarray:
     return photo
 
 
+def test_demo_uses_editable_scan_and_can_be_removed():
+    app = _app_test().run()
+    app.button(key="try_demo").click().run(timeout=30)
+    assert app.segmented_control(key="scan_preview_type").value == "scan_compare"
+    selected = app.session_state["scan_selected_page"]
+    assert app.button(key=f"scan_edit_{selected}")
+    assert _prepare(app).data.startswith(b"%PDF")
+    app.button(key="remove_demo").click().run()
+    assert not app.session_state["scan_page_order"]
+    assert app.button(key="try_demo")
+
+
+def test_demo_table_reads_all_cells_after_rectification():
+    if not is_available() or not {"eng", "tur"} <= set(available_languages()):
+        pytest.skip("Türkçe ve İngilizce Tesseract verileri gerekiyor.")
+    app = _app_test().run()
+    app.button(key="try_demo").click().run(timeout=30)
+    page_id = app.session_state["scan_selected_page"]
+    app.button(key=f"extract_table_{page_id}").click().run(timeout=30)
+    assert app.session_state["table_result"][1] == [
+        ["Malzeme", "Adet"], ["Kalem", "12"], ["Defter", "24"], ["Dosya", "36"],
+    ]
+
+
 def test_capture_hints_and_near_duplicate_signals():
     dark = np.full((280, 420, 3), 40, np.uint8)
     corners = np.array([[1, 1], [400, 1], [400, 259], [1, 259]])

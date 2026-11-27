@@ -890,6 +890,11 @@ def _render_scan(entries, selected, excluded, removed, consented, overflow, sour
 
 def _render_workspace(uploads: list[UploadedFile], is_scan: bool) -> None:
     originals = _load_sources(uploads)
+    if st.session_state.get("demo_active"):
+        sample = ROOT / "examples" / "atolye-listesi.jpg"
+        data = sample.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        originals["demo_" + digest] = UploadSource(sample.name, "Örnek · Atölye listesi", data, digest)
     splits = st.session_state.setdefault("document_splits", {})
     for key in list(splits):
         if key not in originals:
@@ -964,7 +969,8 @@ def main() -> None:
             default=t("scan"), key="main_view", label_visibility="collapsed", wrap=True,
         )
     is_scan = view != t("advanced")
-    has_upload = bool(st.session_state.get("document_upload"))
+    demo_active = st.session_state.get("demo_active", False)
+    has_upload = bool(st.session_state.get("document_upload")) or demo_active
     upload_area = st.expander("Dosya ekle", key="add_more", expanded=False) if has_upload else st.container(border=True)
     with upload_area, st.container(key="scan_upload", gap="small"):
         if not has_upload:
@@ -976,6 +982,15 @@ def main() -> None:
         ) or []
         if uploaded_files:
             st.caption(t("workspace_file_count", count=len(uploaded_files)))
+        if demo_active:
+            if st.button("Örnek belgeyi kaldır", key="remove_demo"):
+                st.session_state["demo_active"] = False
+                st.rerun()
+        elif not uploaded_files and is_scan:
+            if st.button("Örnek belgeyi dene", key="try_demo", icon=":material/document_scanner:"):
+                st.session_state["demo_active"] = True
+                st.session_state["scan_preview_type"] = "scan_compare"
+                st.rerun()
     _render_workspace(uploaded_files, is_scan)
 
 

@@ -42,7 +42,9 @@ def extract_table(image: np.ndarray, lang: str = "tur+eng") -> list[list[str]]:
         raise ValueError("Tablo çok büyük. Görüntüyü daha küçük tablo bölümlerine ayırın.")
     cells: list[list[list[str]]] = [[[] for _ in cols[1:]] for _ in rows[1:]]
     crop = gray[y:y+h, x:x+w].copy()
-    crop[grid[y:y+h, x:x+w] != 0] = 255
+    # Perspective resampling leaves a gray fringe just outside each dark rule.
+    rule_mask = cv2.dilate(grid[y:y+h, x:x+w], np.ones((3, 3), np.uint8))
+    crop[rule_mask != 0] = 255
     for word in run_ocr(crop, lang=lang, psm=11).words:
         left, top, box_width, box_height = word.bbox
         row = bisect_right(rows, top + box_height / 2) - 1
