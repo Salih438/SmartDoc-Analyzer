@@ -7,8 +7,7 @@ import streamlit as st
 
 _CSS = """
 <style>
-[data-testid="stMainBlockContainer"] { max-width: 1320px; padding-top: 4.5rem; }
-.st-key-scan_header h1 { font-size: clamp(1.65rem, 4vw, 2.25rem); letter-spacing: -.04em; }
+[data-testid="stMainBlockContainer"] { padding: 4.5rem 1rem 1.5rem; }.st-key-scan_header h1 { font-size: clamp(1.65rem, 4vw, 2.25rem); letter-spacing: -.04em; }
 .st-key-scan_upload [data-testid="stFileUploaderDropzone"] {
   min-height: 7rem;
   border: 1px dashed #9a96d5;
