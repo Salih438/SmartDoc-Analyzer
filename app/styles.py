@@ -7,6 +7,7 @@ import streamlit as st
 
 _CSS = """
 <style>
+/* Üst boşluk mobilde de sabit Streamlit araç çubuğuna yer bırakır. */
 [data-testid="stMainBlockContainer"] { max-width: 1320px; padding-top: 4.5rem; }
 .st-key-scan_header h1 { font-size: clamp(1.65rem, 4vw, 2.25rem); letter-spacing: -.04em; }
 .st-key-scan_upload [data-testid="stFileUploaderDropzone"] {
@@ -50,6 +51,10 @@ _CSS = """
 }
 @media (max-width: 640px) {
   [data-testid="stMainBlockContainer"] { padding-inline: 1rem; padding-bottom: 1.5rem; }
+  .st-key-scan_header[data-testid="stHorizontalBlock"] {
+    flex-direction: column;
+    align-items: flex-start;
+  }
   .st-key-scan_upload [data-testid="stFileUploaderDropzone"] { min-height: 6rem; }
   .st-key-scan_preview img { max-height: 62vh; }
   .st-key-scan_layout > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] { flex-direction: column; }
