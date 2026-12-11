@@ -7,7 +7,8 @@ import streamlit as st
 
 _CSS = """
 <style>
-[data-testid="stMainBlockContainer"] { padding: 4.5rem 1rem 1.5rem; }.st-key-scan_header h1 { font-size: clamp(1.65rem, 4vw, 2.25rem); letter-spacing: -.04em; }
+[data-testid="stMainBlockContainer"] { max-width: 1320px; padding-top: 4.5rem; }
+.st-key-scan_header h1 { font-size: clamp(1.65rem, 4vw, 2.25rem); letter-spacing: -.04em; }
 .st-key-scan_upload [data-testid="stFileUploaderDropzone"] {
   min-height: 7rem;
   border: 1px dashed #9a96d5;
@@ -48,7 +49,7 @@ _CSS = """
   min-height: 44px;
 }
 @media (max-width: 640px) {
-  [data-testid="stMainBlockContainer"] { padding: 2.5rem 1rem 1.5rem; }
+  [data-testid="stMainBlockContainer"] { padding-inline: 1rem; padding-bottom: 1.5rem; }
   .st-key-scan_upload [data-testid="stFileUploaderDropzone"] { min-height: 6rem; }
   .st-key-scan_preview img { max-height: 62vh; }
   .st-key-scan_layout > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] { flex-direction: column; }
