@@ -131,6 +131,28 @@ def test_ocr_table_uses_cell_positions_and_exports_literal_text(monkeypatch):
         book.close()
 
 
+def test_one_column_table_can_export_numbers_without_changing_codes_or_formulas(monkeypatch):
+    image = np.full((230, 370), 255, np.uint8)
+    for y in (20, 100, 200):
+        cv2.line(image, (25, y), (335, y), 0, 2)
+    for x in (25, 335):
+        cv2.line(image, (x, 20), (x, 200), 0, 2)
+    words = [OcrWord("Adet", 99, (15, 15, 30, 12)), OcrWord("12", 99, (15, 115, 30, 12))]
+    monkeypatch.setattr(table, "run_ocr", lambda *args, **kwargs: OcrResult("", 99, words, 1))
+    rows = table.extract_table(image)
+    assert rows == [["Adet"], ["12"]]
+
+    rows.extend([["0012"], ["-2"], ["1234567890123456"], ["=1+1"]])
+    book = load_workbook(BytesIO(table.table_xlsx(rows, convert_integers=True)))
+    try:
+        assert [(cell.value, cell.data_type) for cell in book.active["A"]] == [
+            ("Adet", "s"), (12, "n"), ("0012", "s"), (-2, "n"),
+            ("1234567890123456", "s"), ("=1+1", "s"),
+        ]
+    finally:
+        book.close()
+
+
 def test_quality_change_invalidates_pdf_and_reduces_raster_output():
     app = _app_test().run()
     app.file_uploader[0].set_value(_upload("fisler.png", _two_documents())).run()

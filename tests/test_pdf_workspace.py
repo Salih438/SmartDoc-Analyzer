@@ -90,6 +90,21 @@ def test_raster_export_follows_preview_until_pages_are_explicitly_selected():
     assert app.text[-1].value == "exports.pdf · Sayfa 3"
 
 
+def test_export_summary_counts_only_readable_pages():
+    app = _app_test().run()
+    app.file_uploader[0].set_value([
+        ("valid.pdf", sample_pdf(("VALID", 300, 400, 0)), "application/pdf"),
+        ("broken.png", b"bad", "image/png"),
+    ]).run()
+    app.checkbox(key="export_all").set_value(True).run()
+
+    assert any(t("scan_output_count", format="PDF", count=1) == item.value for item in app.caption)
+    assert any("2 sayfa seçildi · 1 okunamayan sayfa" in item.value for item in app.caption)
+    output = _prepare(app)
+    assert len(output.included) == 1 and "broken.png" in output.omitted[0]
+    assert pdf_pages.count_pdf_pages(output.data) == 1
+
+
 def test_workspace_distinguishes_duplicate_names_and_reports_invalid_pdf_and_overflow():
     data = sample_pdf(*[(f"LIMIT {i}", 300, 450, 0) for i in range(1, 12)])
     locked = (Path(__file__).with_name("fixtures") / "locked.pdf").read_bytes()

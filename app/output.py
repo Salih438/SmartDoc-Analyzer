@@ -144,8 +144,12 @@ def render_export(entries: dict[str, PageEntry], selected, adjustments, consente
     if extension == "pdf" and any(entries[key].source.is_pdf for key in picked):
         st.caption(t("scan_pdf_native_size"))
     label = extension.upper()
-    st.caption(t("scan_output_count", format=label, count=len(picked)))
-    st.text(" → ".join(entries[key].label for key in picked))
+    readable = [key for key in picked if key not in issues]
+    st.caption(t("scan_output_count", format=label, count=len(readable)))
+    if len(readable) != len(picked):
+        st.caption(f"{len(picked)} sayfa seçildi · {len(picked) - len(readable)} okunamayan sayfa atlanacak.")
+    if readable:
+        st.text(" → ".join(entries[key].label for key in readable))
     outside = [entry.label for key, entry in entries.items() if key not in picked]
     if outside:
         st.caption("Seçim dışında · " + ", ".join(outside))

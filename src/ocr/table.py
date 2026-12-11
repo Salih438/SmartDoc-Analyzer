@@ -3,6 +3,7 @@
 from bisect import bisect_right
 import csv
 from io import BytesIO, StringIO
+import re
 
 import cv2
 import numpy as np
@@ -34,7 +35,7 @@ def extract_table(image: np.ndarray, lang: str = "tur+eng") -> list[list[str]]:
             continue
         rows = _line_centres(np.count_nonzero(hlines[y:y+h, x:x+w], axis=1), w * 0.55)
         cols = _line_centres(np.count_nonzero(vlines[y:y+h, x:x+w], axis=0), h * 0.55)
-        if len(rows) >= 3 and len(cols) >= 3 and min(np.diff(rows).min(), np.diff(cols).min()) >= 8:
+        if len(rows) >= 3 and len(cols) >= 2 and min(np.diff(rows).min(), np.diff(cols).min()) >= 8:
             break
     else:
         raise ValueError("Izgaralı bir tablo bulunamadı. Belgeyi düzeltin veya daha net bir fotoğraf kullanın.")
@@ -63,13 +64,16 @@ def table_csv(rows: list[list[str]]) -> bytes:
     return output.getvalue().encode("utf-8-sig")
 
 
-def table_xlsx(rows: list[list[str]]) -> bytes:
-    """Store OCR contents as literal editable text cells."""
+def table_xlsx(rows: list[list[str]], *, convert_integers: bool = False) -> bytes:
+    """Keep text literal and optionally convert unambiguous integers."""
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Tablo"
     for row_number, row in enumerate(rows, 1):
         for column, value in enumerate(row, 1):
+            if convert_integers and re.fullmatch(r"0|-?[1-9][0-9]{0,14}", value):
+                sheet.cell(row_number, column, int(value))
+                continue
             cell = sheet.cell(row_number, column, value)
             cell.data_type = "s"
     output = BytesIO()

@@ -126,8 +126,13 @@ def _render_table(page_id, signature, visual):
     st.caption("Hücreleri kontrol edip düzenleyin. Excel ve CSV, ekranda düzenlenen hücreleri kullanır.")
     edited = st.data_editor(editable, key=f"table_edit_{revision}", hide_index=True, width="stretch")
     values = edited.fillna("").astype(str).values.tolist()
+    convert_integers = st.checkbox(
+        "Tam sayıları Excel’de sayısal hücre olarak kaydet",
+        key="table_convert_integers",
+        help="Başında sıfır bulunan kodlar ve 15 basamaktan uzun değerler metin olarak kalır.",
+    )
     excel, csv = st.columns(2)
-    excel.download_button("Excel indir", table_xlsx(values), "tablo.xlsx",
+    excel.download_button("Excel indir", table_xlsx(values, convert_integers=convert_integers), "tablo.xlsx",
                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                           key="table_xlsx", on_click="ignore")
     csv.download_button("CSV indir", table_csv(values), "tablo.csv", "text/csv",

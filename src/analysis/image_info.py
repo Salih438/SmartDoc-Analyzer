@@ -20,6 +20,7 @@ from PIL import Image
 
 
 SCAN_IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg")
+MAX_SCAN_IMAGE_PIXELS = 32_000_000
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
@@ -30,12 +31,13 @@ _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 class ImageDecodeError(ValueError):
     """A scan input that can be reported with a specific recovery message."""
 
-    def __init__(self, reason: Literal["empty", "unsupported", "corrupt"]) -> None:
+    def __init__(self, reason: Literal["empty", "unsupported", "corrupt", "too_many_pixels"]) -> None:
         self.reason = reason
         super().__init__({
             "empty": "Dosya boş. Fotoğrafı yeniden kaydedip tekrar deneyin.",
             "unsupported": "Desteklenmeyen dosya biçimi. PNG, JPG veya JPEG olarak kaydedin.",
             "corrupt": "Görüntü okunamadı. Dosyayı yeniden kaydedin veya başka bir fotoğraf seçin.",
+            "too_many_pixels": "Fotoğraf 32 megapiksel sınırını aşıyor. Küçültüp tekrar yükleyin.",
         }[reason])
 
 
@@ -50,14 +52,18 @@ def load_image_from_bytes(data: bytes, *, filename: str | None = None) -> np.nda
     if not data:
         raise ImageDecodeError("empty")
     png = data.startswith(_PNG_SIGNATURE)
-    if not png and not data.startswith(b"\xff\xd8"):
-        # Identify images such as a GIF renamed to .png without decoding pixels.
-        try:
-            with Image.open(BytesIO(data)):
-                pass
-        except (OSError, ValueError, Image.DecompressionBombError) as exc:
-            raise ImageDecodeError("corrupt") from exc
+    try:
+        with Image.open(BytesIO(data), formats=["PNG"] if png else None) as header:
+            image_format = header.format
+            pixel_count = header.width * header.height
+    except Image.DecompressionBombError as exc:
+        raise ImageDecodeError("too_many_pixels") from exc
+    except (OSError, ValueError) as exc:
+        raise ImageDecodeError("corrupt") from exc
+    if image_format not in {"PNG", "JPEG"}:
         raise ImageDecodeError("unsupported")
+    if pixel_count > MAX_SCAN_IMAGE_PIXELS:
+        raise ImageDecodeError("too_many_pixels")
 
     try:
         flag = cv2.IMREAD_UNCHANGED if png else cv2.IMREAD_COLOR

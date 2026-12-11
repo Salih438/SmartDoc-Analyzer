@@ -62,6 +62,13 @@ OCR kısıtları: Tesseract çıktısı dil verilerine, yazı tipine ve görünt
 
 ## Ölçüm kısıtları ve doğrulama notları
 
+Bu bölümde adı geçen `results/*.csv` dosyaları deney betikleri çalıştırıldığında yerelde üretilir. Temiz klonda ölçümleri yeniden üretmek için proje kökünde aşağıdaki komutları çalıştır. OCR deneyinde Tesseract ve seçilen dil verisi gerekir.
+
+| Çıktı | Komut |
+| --- | --- |
+| `results/pipeline_experiments_summary.csv` | `python -m scripts.run_pipeline_experiments` |
+| `results/ocr_experiments.csv` | `python -m scripts.run_ocr_experiments` |
+
 - Global(127), sentetik belgeyle aynı geometrik tariften bağımsız üretilen LINE_8 GT maskesinin tanımı değildir; bu örnekte iki foreground arasında 42 piksel fark ölçülmüştür. Sonuçlar `results/gt_mask_comparison.csv` içindedir.
 - Sentetik benchmark sınırlı, kontrollü arka plan ve gölge dağılımı kullanır; yüksek tekrar başarısı gerçek fotoğraflara genellenebilirlik kanıtı değildir.
 - Düz zeminli kontrollü gri-fark taramasında Canny başarı eşiği fixed için 60, Otsu türevi için 40, auto_canny için 80 gri seviye olarak gözlendi (her hücrede 5 seed; başarı ayrıca köşe oranı ve IoU ile tanımlanır). Gürültü sigma 10 sonuçları aynı eğri CSV'sinde ayrı satırlardır; bu sınırlar evrensel değildir.

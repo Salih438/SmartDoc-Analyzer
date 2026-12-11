@@ -70,9 +70,10 @@ Tarayıcıda terminalin gösterdiği adresi aç. Yerel OCR kullanacaksan Tessera
 
 Python ortamında testleri `python -m pytest -q -ra` ile çalıştır.
 
-- **Yükleme.** Çalışma alanı en fazla 8 sayfa alır. Varsayılan dosya sınırı 200 MB’tır. Bozuk ve parola korumalı dosyalar ile sınır dışında kalan sayfa aralıkları arayüzde bildirilir.
+- **Yükleme.** Çalışma alanı en fazla 8 sayfa alır. Varsayılan dosya sınırı 200 MB’tır. Fotoğraflar en fazla 32 megapiksel olabilir. Bozuk ve parola korumalı dosyalar ile sınır dışında kalan sayfa aralıkları arayüzde bildirilir.
 - **Çözünürlük.** PDF önizlemesinde uzun kenar en çok 1200 pikseldir. PDF’ten görsel aktarımı 144 DPI ve 3000 piksel uzun kenarla sınırlıdır. Fotoğraftan A4 PDF için 150, 210 ve 300 DPI seçenekleri vardır.
 - **Tespit ve OCR.** Düşük kontrast, kadraj dışına taşan kenarlar ve birbirine değen kâğıtlar tespiti zorlaştırır. Tablo aktarımı belirgin ızgaralı tablolar içindir. Birleşik hücreler ve çizgisiz tablolar güvenilir sonuç vermeyebilir.
+- **Excel.** OCR hücreleri varsayılan olarak metindir. Adet gibi tam sayıları formüllerde kullanmak için tablo ekranındaki sayısal hücre seçeneğini aç. Başında sıfır olan kodlar ve 15 basamaktan uzun değerler metin olarak kalır.
 - **Değerlendirme.** Belgelenmiş ölçümler sentetik sahnelere dayanır. Gerçek telefon fotoğraflarını bağımsız köşe etiketleriyle ölçme yöntemi [teknik notlarda](docs/teknik-notlar.md) yer alır.
 
 ## Dağıtım

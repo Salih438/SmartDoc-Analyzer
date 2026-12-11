@@ -42,6 +42,17 @@ def test_load_image_from_bytes_rejects_empty_unsupported_and_corrupt(
     assert error.value.reason == reason
 
 
+def test_oversized_photo_is_rejected_before_decoding(monkeypatch) -> None:
+    from src.analysis import image_info
+
+    encoded = _encoded_image()
+    monkeypatch.setattr(image_info, "MAX_SCAN_IMAGE_PIXELS", 180 * 220 - 1)
+    monkeypatch.setattr(cv2, "imdecode", lambda *_: pytest.fail("Oversized photo reached OpenCV"))
+    with pytest.raises(ImageDecodeError) as error:
+        load_image_from_bytes(encoded, filename="large.png")
+    assert error.value.reason == "too_many_pixels"
+
+
 def test_preview_is_scaled_copy_and_keeps_input_unchanged() -> None:
     from app.components.image_viewer import preview_image
 
