@@ -1,14 +1,48 @@
 # SmartDoc Analyzer
 
-SmartDoc Analyzer, eğik veya gölgeli çekilmiş belge fotoğraflarını kırpıp okunabilir taramalara dönüştürür. Fotoğrafları mevcut PDF sayfalarıyla aynı listede düzenleyebilir, seçtiğin sayfaları tek PDF veya görsel olarak indirebilirsin.
+**Telefonla çekilmiş belge fotoğraflarından temiz taramalar ve çok sayfalı PDF’ler oluştur.**
 
-![Tara ekranında solda eğik ve gölgeli atölye listesinin bulunan sınırı yeşil çizgiyle gösteriliyor, sağda perspektifi düzeltilmiş belge ve malzeme tablosu okunuyor.](docs/oncesi-sonrasi.png)
+SmartDoc Analyzer, eğik ve gölgeli belge fotoğraflarını OpenCV ile düzeltir. Fotoğrafları ve PDF sayfalarını aynı çalışma alanında sıralayabilir, taramayı kaynak görüntüyle karşılaştırabilir ve seçtiğin sayfaları dışa aktarabilirsin.
 
-*Uygulamanın Karşılaştır görünümünden ekran görüntüsü. [Örnek belge](examples/atolye-listesi.jpg) bu proje için üretildi ve yalnızca kurmaca malzeme adları ve miktarlar içeriyor.*
+**[Canlı demoyu aç](https://smartdoc-analyzer.streamlit.app/)** · [Yerel kurulum](#yerel-kurulum) · [Teknik notlar ve deneyler](docs/teknik-notlar.md)
 
-## Kurulum ve ilk tarama
+![Tara ekranında solda eğik ve gölgeli atölye listesi ile yeşil belge sınırı, sağda perspektifi düzeltilmiş ve aydınlatması iyileştirilmiş tarama.](docs/oncesi-sonrasi.png)
 
-Git ve `uv` kurulu bir bilgisayarda aşağıdaki komutları çalıştır. Temiz kurulum Windows üzerinde Python 3.12.13 ile doğrulandı.
+*Canlı demoda kullanılan [örnek atölye listesi](examples/atolye-listesi.jpg) bu proje için üretildi.*
+
+## Demoyu dene
+
+1. **Örnek belgeyi dene** düğmesine bas. **Karşılaştır** görünümünde kaynak fotoğrafı, bulunan belge sınırını ve düzeltilmiş taramayı incele.
+2. **Köşeleri düzelt** ile numaralı tutamaçları fareyle veya dokunarak taşı ve **Uygula**’ya bas. İstersen taramayı döndür veya renkli, gri ve siyah-beyaz modları karşılaştır.
+3. **Dışa aktar** bölümünde **PDF → Çıktıyı hazırla** yolunu izle. Sayfa sırasını kontrol edip PDF’i indir.
+
+Birden fazla belgeyle denemek için **Dosya ekle** alanına fotoğraf ve PDF yükleyebilir, sayfaları aynı listede düzenleyebilirsin.
+
+## Neler yapabilirsin?
+
+| İşlem | Sonuç |
+| --- | --- |
+| **Fotoğraf → A4 PDF** | Belgeyi otomatik veya elle kırp, perspektifini düzelt ve renkli, gri, siyah-beyaz ya da orijinal modda aktar. A4 yönünü ve fotoğraf çözünürlüğünü seçebilirsin. |
+| **PDF + fotoğraf → PDF** | Seçtiğin sayfaları çalışma sırasıyla birleştir. Kaynak PDF sayfalarının boyutu, yönü ve mevcut seçilebilir metni korunur. |
+| **PDF sayfası → PNG/JPG veya PNG ↔ JPG** | Tek sayfayı görsel olarak, birden fazla sayfayı çalışma sırasına göre adlandırılan bir ZIP içinde indir. Saydam alanlar beyaz zeminle birleştirilir. |
+| **Fotoğraf → aranabilir PDF** | PDF’e OCR ile metin katmanı ekle. Tesseract ve kullanacağın Türkçe (`tur`) veya İngilizce (`eng`) dil verisi gerekir. |
+| **Çizgili tablo → XLSX/CSV** | **Belge araçları → Sayfadaki tabloyu oku** ile seçili sayfadaki en büyük uygun çizgili tabloyu OCR ile çıkar. İndirmeden önce hücreleri kontrol edip düzenleyebilirsin. |
+
+Bir çıktı için sayfa seçmezsen önizlenen sayfa kullanılır. **Listedeki tüm sayfalar** ile tamamını dahil edebilirsin. Sıralama, seçim veya düzenleme değiştiğinde çıktıyı yeniden hazırla.
+
+**Belge araçları** tek karedeki birbirine değmeyen, sınırları belirgin kâğıtları ayrı sayfalara dönüştürebilir. **Gelişmiş analiz**, seçili sayfanın parlaklığını, kontrastını ve histogramını gösterir. **Çalışma taslağı**, sıra ve düzenleme ayarlarını JSON olarak kaydeder. Taslağı yeniden açarken aynı kaynak dosyaları yüklemen gerekir.
+
+## Görüntü işleme nasıl çalışıyor?
+
+1. **Girdiyi hazırla.** JPEG’in EXIF yönü uygulanır ve görüntünün tespit için küçültülmüş bir kopyası hazırlanır.
+2. **Belgeyi bul.** Canny kenar haritasından konturlar ve dışbükey dörtgen adayları çıkarılır. Alan ve köşe geometrisi gibi ölçütlerle adaylar puanlanır. İlk yöntem güvenilir sonuç vermezse eşikleme denenir. Gerekirse dört köşeyi elle belirleyebilir veya tüm fotoğrafı kullanmayı onaylayabilirsin.
+3. **Perspektifi düzelt.** OpenCV, belgenin dört köşesini bir dikdörtgene eşleyen dönüşüm matrisini hesaplar. Gölge azaltma, kontrast ve tarama modu çıktı görünümünü belirler.
+
+Uygulama Python, OpenCV, NumPy ve Streamlit kullanır. Görüntü işleme `src/`, arayüz `app/`, deneyler ve komut satırı araçları `scripts/`, otomatik testler `tests/` altında yer alır. [Algoritmalar, metrikler ve deney sonuçları](docs/teknik-notlar.md)
+
+## Yerel kurulum
+
+Git ve `uv` kurulu bir bilgisayarda depoyu klonla ve Python 3.12 ortamını oluştur.
 
 ```shell
 git clone https://github.com/Salih438/SmartDoc-Analyzer.git
@@ -16,57 +50,31 @@ cd SmartDoc-Analyzer
 uv venv --python 3.12 .venv
 ```
 
-Windows PowerShell’de bağımlılıkları kurup uygulamayı başlat.
+**Windows PowerShell**
 
 ```powershell
 uv pip install --python .\.venv\Scripts\python.exe -r requirements.txt
 .\.venv\Scripts\python.exe -m streamlit run app/main.py
 ```
 
-Linux veya macOS için aynı komutlarda Python yolu `.venv/bin/python` olur. Tarayıcıda terminalin gösterdiği yerel adresi aç.
+**Linux ve macOS**
 
-1. **Örnek belgeyi dene** düğmesine bas. **Karşılaştır** görünümünde soldaki yeşil çizgi bulunan kâğıt sınırını, sağdaki görüntü indirilecek taramayı gösterir.
-2. **Köşeleri düzelt** ile numaralı tutamaçları fareyle veya dokunarak taşı. **Uygula** ile önizlemeyi yenile. İstersen kendi PNG, JPEG veya PDF dosyalarını **Dosya ekle** alanından aynı çalışma listesine al.
-3. **Dışa aktar** bölümünde **PDF → Çıktıyı hazırla** yolunu izle. Dahil edilen sayfaların sırasını kontrol et, dosya adına basıp PDF’i aç.
+```bash
+uv pip install --python .venv/bin/python -r requirements.txt
+.venv/bin/python -m streamlit run app/main.py
+```
 
-## Girdi ve çıktılar
-
-| İşlem | Sonuç |
-|---|---|
-| PNG, JPG veya JPEG → PDF | Fotoğraflar seçilen renkli, gri, siyah-beyaz veya orijinal modda A4’e yerleştirilir. Yön ve fotoğraf çözünürlüğü seçilebilir. |
-| PDF + fotoğraf veya başka PDF → PDF | Sayfalar çalışma sırasıyla birleştirilir. Kaynak PDF’in boyutu, yönü ve varsa seçilebilir metni korunur. |
-| PDF sayfası → PNG/JPG veya PNG ↔ JPG | Tek sayfa doğrudan iner. Birden fazla sayfa sıralı dosya adlarıyla ZIP içine konur. Saydam alanlar beyaz zeminle birleştirilir. |
-
-Sayfa seçimi boşsa önizlenen sayfa kullanılır. **Listedeki tüm sayfalar** ile tamamını dahil edebilirsin. Sıra, seçim veya düzenleme değişince dosyayı yeniden hazırla.
-
-## Görüntü nasıl düzeltiliyor?
-
-JPEG’in EXIF yönü önce uygulanır. Detektör küçültülmüş görüntüde Canny ile kenarları bulur, konturlardan dışbükey dörtgen adayları çıkarır. İlk yöntem yeterli bir sınır vermezse açık kâğıt ile koyu zemin ayrımını kullanan eşikleme denenir. Düşük güvenli bir sayfada kullanıcı köşeleri işaretleyebilir veya tüm fotoğrafı kullanmayı onaylayabilir.
-
-Otomatik ve elle seçilen dört köşe aynı perspektif dönüşümüne girer. OpenCV bu dört noktayı bir dikdörtgenin köşelerine eşleyen matrisi hesaplar ve kaynak fotoğrafı bu matrise göre yeniden örnekler. Gölge azaltma ve kontrast tarama görünümünü değiştirir. PDF sayfaları kendi kadrajlarında kalır. [Deney sonuçları ve teknik notlar](docs/teknik-notlar.md)
-
-## Belge araçları ve koşulları
-
-| Özellik | Ne zaman ve nasıl kullanılır? |
-|---|---|
-| Çoklu belge ayırma | Tek fotoğrafta sınırları belirgin, birbirine değmeyen kâğıtlar varsa **Belge araçları → Fotoğrafta ayrı belgeleri bul** ile bölgeleri incele. Onayladığın bölgeler ayrı sayfalar olur. |
-| Aranabilir PDF | Fotoğraf taramasını PDF olarak dışa aktarırken **Fotoğraf sayfalarına aranabilir metin ekle** seçeneğini aç. Tesseract ve seçilen `tur` ve/veya `eng` dil verisi gerekir. Mevcut PDF sayfaları doğrudan aktarılır. |
-| OCR ile tablo aktarımı | **Belge araçları → Sayfadaki tabloyu oku** seçili sayfadaki en büyük uygun çizgili tabloyu okur. Tesseract ve seçilen dil gerekir. Hücreleri kontrol et, gerekirse düzelt, ardından XLSX veya CSV indir. Çizgisiz veya birleşik hücreli tablolar için güvenilir bir aktarım beklenmemeli. |
-| Çalışma taslağı | **Çalışma taslağı → Taslağı hazırla** ile sayfa sırasını, belge bölgelerini ve fotoğraf ayarlarını JSON olarak kaydet. Başka oturumda aynı adlı, aynı içerikteki özgün dosyaları yükleyip **Taslağı aç** seçeneğini kullan. Örnek belgeyle oluşturduğun taslak için örneği tekrar açabilirsin. Görüntü ve PDF baytları JSON’a yazılmaz. |
-
-**Gelişmiş analiz** seçili sayfanın parlaklığını, kontrastını ve histogramını gösterir. Fotoğrafta ölçüm kaynağı olarak orijinal görüntü veya düzenlenmiş tarama seçilebilir.
+Tarayıcıda terminalin gösterdiği adresi aç. Yerel OCR kullanacaksan Tesseract’ı `PATH` üzerinde erişilebilir kıl ve `tesseract --list-langs` ile dil verilerini kontrol et. `osd` yön algılamada kullanılır. Tarama, köşe düzenleme ve standart PDF veya görsel çıktısı OCR kurulmadan da çalışır.
 
 ## Testler ve bilinen sınırlar
 
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q -ra
-```
+Python ortamında testleri `python -m pytest -q -ra` ile çalıştır.
 
-- Çalışma alanı aynı anda **8 sayfa** alır. Varsayılan sınır dosya başına **200 MB**’tır. Parolalı ya da bozuk dosyalar ve sınırı aşan sayfa aralıkları adlarıyla gösterilir.
-- PDF önizlemesinde uzun kenar en çok 1200 pikseldir. PDF’ten görsele aktarım en çok 144 DPI ve 3000 piksel uzun kenar kullanır. Fotoğraftan A4 PDF için 150, 210 ve 300 DPI seçenekleri vardır.
-- Düşük kontrast, birbirine değen kâğıtlar ve fotoğrafın dışına taşan kenarlar otomatik tespiti zorlaştırır. Örnek belge ve belgelenmiş sayısal deneyler sentetiktir. Gerçek telefon fotoğraflarını bağımsız etiketlerle değerlendirme yöntemi [teknik notlarda](docs/teknik-notlar.md) yer alır.
-- Yerel OCR için Tesseract çalıştırılabilir dosyası `PATH` üzerinde olmalıdır. `tesseract --list-langs` ile dilleri kontrol edebilirsin. `osd` yön algılamada kullanılır. OCR kurulmadan da köşe düzeltme, normal PDF ve görsel aktarımı çalışır.
+- **Yükleme.** Çalışma alanı en fazla 8 sayfa alır. Varsayılan dosya sınırı 200 MB’tır. Bozuk ve parola korumalı dosyalar ile sınır dışında kalan sayfa aralıkları arayüzde bildirilir.
+- **Çözünürlük.** PDF önizlemesinde uzun kenar en çok 1200 pikseldir. PDF’ten görsel aktarımı 144 DPI ve 3000 piksel uzun kenarla sınırlıdır. Fotoğraftan A4 PDF için 150, 210 ve 300 DPI seçenekleri vardır.
+- **Tespit ve OCR.** Düşük kontrast, kadraj dışına taşan kenarlar ve birbirine değen kâğıtlar tespiti zorlaştırır. Tablo aktarımı belirgin ızgaralı tablolar içindir. Birleşik hücreler ve çizgisiz tablolar güvenilir sonuç vermeyebilir.
+- **Değerlendirme.** Belgelenmiş ölçümler sentetik sahnelere dayanır. Gerçek telefon fotoğraflarını bağımsız köşe etiketleriyle ölçme yöntemi [teknik notlarda](docs/teknik-notlar.md) yer alır.
 
-## Community Cloud dağıtımı
+## Dağıtım
 
-Depo `Salih438/SmartDoc-Analyzer`, dal `main`, giriş dosyası `app/main.py`, Python **3.12**. Python bağımlılıkları [requirements.txt](requirements.txt), Tesseract ve dil dosyaları [packages.txt](packages.txt) üzerinden kurulur. [Streamlit dağıtım kılavuzu](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy)
+Streamlit Community Cloud giriş dosyası `app/main.py`, dal `main`. Yerel kurulum Python 3.12 ile doğrulandı. Python paketleri [requirements.txt](requirements.txt), Tesseract ve dil paketleri [packages.txt](packages.txt) dosyasından kurulur.
